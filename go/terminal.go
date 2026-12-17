@@ -27,6 +27,7 @@ type Terminal struct {
 
 	cols, rows int
 	top        int // first visible buffer line when scrolled back, else -1
+	slide      slide
 
 	selecting, hasSel bool
 	sel               [2]Pos // buffer line, cell; anchor and head
@@ -277,9 +278,7 @@ func (t *Terminal) Mouse(kind mouseKind, btn tcell.ButtonMask, mod tcell.ModMask
 		if up {
 			n = -3
 		}
-		t.mu.Unlock()
-		t.Scroll(n)
-		t.mu.Lock()
+		t.slide.add(n)
 	case mousePress:
 		t.selecting, t.hasSel = btn&tcell.ButtonPrimary != 0, false
 		t.sel[0] = at

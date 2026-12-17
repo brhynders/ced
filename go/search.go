@@ -53,6 +53,7 @@ type Search struct {
 	sel     int // in hits
 	top     int // in rows
 	follow  bool
+	slide   slide
 	replace bool // the next results belong to a new search
 	keep    *hit // select this one when it turns up
 	running bool
@@ -61,9 +62,17 @@ type Search struct {
 	stop    context.CancelFunc
 	list    func() ([]string, bool)
 
-	marked         bool // the query is selected: typing replaces it
-	x, y, w, n     int  // the box, with n rows in the list
-	toggleX, after int  // where the toggles start and end
+	marked   bool // the active field is selected: typing replaces it
+	showWith bool // there is a replacement field,
+	onWith   bool // and it has the cursor
+	with     string
+	asking   bool   // whether to replace
+	note     string // shown until the next key
+	m        *matcher
+
+	x, y, w, n     int // the box, with n rows in the list
+	head           int // how many fields there are
+	toggleX, after int // where the toggles start and end
 }
 
 // --- Matching ---------------------------------------------------------------
@@ -111,19 +120,19 @@ func wordAt(s string, from, to int) bool {
 }
 
 // in returns the matches in a line; low is the line in lowercase if m.fold.
-func (m *matcher) in(s string, low []byte) (out [][2]int) {
+func (m *matcher) in(s string, low []byte, most int) (out [][2]int) {
 	add := func(from, to int) {
 		if to > from && (!m.word || wordAt(s, from, to)) {
 			out = append(out, [2]int{from, to})
 		}
 	}
 	if m.re != nil {
-		for _, r := range m.re.FindAllStringIndex(s, 1000) {
+		for _, r := range m.re.FindAllStringIndex(s, most) {
 			add(r[0], r[1])
 		}
 		return out
 	}
-	for off := 0; len(out) < 1000; {
+	for off := 0; most < 0 || len(out) < most; {
 		i := bytes.Index(low[off:], m.text)
 		if i < 0 {
 			break
@@ -144,13 +153,7 @@ func (m *matcher) file(ctx context.Context, path string, text []byte) (out []hit
 	low := text
 	if m.re == nil {
 		if m.fold {
-			low = make([]byte, len(text))
-			for i, c := range text {
-				if c >= 'A' && c <= 'Z' {
-					c += 32
-				}
-				low[i] = c
-			}
+			low = lowerBytes(text)
 		}
 		if !bytes.Contains(low, m.text) { // most files end here
 			return nil
@@ -180,12 +183,24 @@ func (m *matcher) file(ctx context.Context, path string, text []byte) (out []hit
 			end--
 		}
 		s := string(text[start:end])
-		if at := m.in(s, low[start:end]); len(at) > 0 {
+		if at := m.in(s, low[start:end], 1000); len(at) > 0 {
 			out = append(out, newHit(path, line, s, at))
 		}
 		start = next
 	}
 	return out
+}
+
+func lowerBytes[T string | []byte](s T) T {
+	low := make([]byte, len(s))
+	for i := range len(s) {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 32
+		}
+		low[i] = c
+	}
+	return T(low)
 }
 
 func newHit(path string, line int, s string, at [][2]int) hit {
@@ -349,6 +364,7 @@ func (a *App) openSearch() {
 	root := a.root
 	s.list = sync.OnceValues(func() ([]string, bool) { return projectFiles(root) })
 	a.input, s.marked, s.follow = query, query != "", true
+	s.query, s.onWith, s.showWith, s.asking, s.note = query, false, false, false, ""
 	a.startSearch()
 }
 
@@ -357,8 +373,9 @@ func (a *App) startSearch() {
 	if s.stop != nil {
 		s.stop()
 	}
-	s.query, s.err, s.running, s.replace = a.input, nil, false, true
+	s.err, s.running, s.replace, s.note = nil, false, true, ""
 	m, err := newMatcher(s.query, s.caseOn, s.word, s.reg)
+	s.m = m
 	if s.query == "" || err != nil {
 		s.err = err
 		s.add(found{done: true})
@@ -399,7 +416,15 @@ func (s *Search) add(f found) {
 	if s.replace { // the old results stay until there is something new
 		s.hits, s.rows, s.nfiles, s.sel, s.top, s.replace = nil, nil, 0, 0, 0, false
 	}
-	for _, h := range f.hits {
+	s.append(f.hits)
+	s.running, s.more, s.capped = !f.done, f.more, f.capped
+	if f.done {
+		s.keep = nil
+	}
+}
+
+func (s *Search) append(hits []hit) {
+	for _, h := range hits {
 		if n := len(s.hits); n == 0 || s.hits[n-1].path != h.path {
 			s.rows = append(s.rows, -1)
 			s.nfiles++
@@ -410,10 +435,28 @@ func (s *Search) add(f found) {
 		s.rows = append(s.rows, len(s.hits))
 		s.hits = append(s.hits, h)
 	}
-	s.running, s.more, s.capped = !f.done, f.more, f.capped
-	if f.done {
-		s.keep = nil
+}
+
+// editWith moves the cursor into the replacement field or back.
+func (a *App) editWith(on bool) {
+	s := &a.search
+	s.onWith, s.showWith = on, s.showWith || on
+	a.input = s.query
+	if on {
+		a.input = s.with
 	}
+	s.marked = a.input != ""
+}
+
+func (a *App) searchChanged() {
+	s := &a.search
+	s.asking = false
+	if s.onWith {
+		s.with = a.input
+		return
+	}
+	s.query, s.keep = a.input, nil
+	a.startSearch()
 }
 
 func (s *Search) move(to int) {
@@ -423,6 +466,13 @@ func (s *Search) move(to int) {
 
 func (a *App) searchKey(name, text string) {
 	s := &a.search
+	s.note = ""
+	if s.asking {
+		if s.asking = false; strings.ToLower(text) == "y" {
+			a.replaceAll()
+		}
+		return
+	}
 	marked := s.marked
 	s.marked = false
 	if text != "" {
@@ -448,8 +498,20 @@ func (a *App) searchKey(name, text string) {
 	case "alt+c", "alt+w", "alt+r":
 		s.marked = marked
 		a.toggleSearch(strings.Index("cwr", name[4:]))
+	case "tab", "shift+tab":
+		a.editWith(!s.onWith)
 	case "enter":
-		a.openHit()
+		if s.onWith {
+			a.askReplace()
+		} else {
+			a.openHit()
+		}
+	case "delete", "shift+delete":
+		s.marked = marked
+		s.dismiss(name != "delete")
+	case "ctrl+z":
+		s.marked = marked
+		a.undoReplace()
 	case "backspace", "ctrl+v":
 		if marked {
 			a.input = ""
@@ -497,18 +559,11 @@ func (a *App) openHit() {
 	}
 	// Edits may have moved the line since; take the nearest one like it.
 	lines := v.Doc.Buf.Lines
-	same := func(l int) bool {
-		if l < 0 || l >= len(lines) || len(lines[l]) < h.off {
-			return false
-		}
-		s := strings.TrimSuffix(lines[l], "\r")
-		return s == h.text || h.part && strings.HasPrefix(lines[l][h.off:], h.text)
-	}
 	line := -1
 	for d := 0; d <= len(lines) && line < 0; d++ {
-		if same(h.line - d) {
+		if h.isLine(lines, h.line-d) {
 			line = h.line - d
-		} else if same(h.line + d) {
+		} else if h.isLine(lines, h.line+d) {
 			line = h.line + d
 		}
 	}
@@ -547,15 +602,11 @@ func (a *App) nextHit(step int) {
 func (a *App) searchMouse(kind mouseKind, btn tcell.ButtonMask, x, y int) {
 	s := &a.search
 	if kind == mouseWheel {
-		s.follow = false
-		if btn&tcell.WheelUp != 0 {
-			s.top -= 3
-		} else {
-			s.top += 3 // drawing clamps it
-		}
+		_, dy := wheelAmount(btn)
+		s.slide.add(dy)
 		return
 	}
-	if x < s.x || x >= s.x+s.w || y < s.y || y >= s.y+s.n+5 {
+	if x < s.x || x >= s.x+s.w || y < s.y || y >= s.y+s.n+s.head+4 {
 		a.setMode(modeNone)
 		return
 	}
@@ -569,7 +620,14 @@ func (a *App) searchMouse(kind mouseKind, btn tcell.ButtonMask, x, y int) {
 			at += len(l) + 3
 		}
 	}
-	if r := s.top + y - s.y - 3; y >= s.y+3 && y < s.y+3+s.n && r < len(s.rows) {
+	s.asking, s.note = false, ""
+	if y == s.y+1 || y == s.y+2 && s.head == 2 {
+		a.editWith(y == s.y+2)
+		s.marked = false
+		return
+	}
+	first := s.y + s.head + 2
+	if r := s.top + y - first; y >= first && y < first+s.n && r < len(s.rows) {
 		if s.rows[r] < 0 {
 			r++ // a file name stands for its first result
 		}
@@ -580,12 +638,24 @@ func (a *App) searchMouse(kind mouseKind, btn tcell.ButtonMask, x, y int) {
 
 var searchToggles = []string{"Case", "Word", "Regex"}
 
+func plural(n int, what string) string {
+	if n == 1 {
+		return "1 " + what
+	}
+	if strings.HasSuffix(what, "ch") {
+		what += "e"
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
 func (s *Search) info() string {
-	plural := func(n int, what string) string {
-		if n == 1 {
-			return "1 " + what
-		}
-		return fmt.Sprintf("%d %ss", n, what)
+	switch {
+	case s.asking && s.with == "":
+		return fmt.Sprintf("Delete the matches in %s in %s?  [y]es  [Esc] no", plural(len(s.hits), "line"), plural(s.nfiles, "file"))
+	case s.asking:
+		return fmt.Sprintf("Replace the matches in %s in %s?  [y]es  [Esc] no", plural(len(s.hits), "line"), plural(s.nfiles, "file"))
+	case s.note != "":
+		return s.note
 	}
 	switch {
 	case s.err != nil:
@@ -612,17 +682,22 @@ func (s *Search) info() string {
 
 func (a *App) drawSearch() {
 	c, t, s := a.c, a.c.theme, &a.search
-	s.w, s.n, s.y = min(a.w()-2, 120), a.h()-8, 1
+	s.head = 1
+	if s.showWith {
+		s.head = 2
+	}
+	s.w, s.n, s.y = min(a.w()-2, 120), a.h()-7-s.head, 1
 	s.x = (a.w() - s.w) / 2
 	if s.n < 1 {
 		s.n = 0
 		return
 	}
 	x, y, w := s.x, s.y, s.w
-	c.box(x, y, w, s.n+5)
+	c.box(x, y, w, s.n+4+s.head)
+	list := y + s.head + 2
 	dim := c.style(t.Dim, t.Panel)
 	for i := 1; i < w-1; i++ {
-		c.put(x+i, y+2, "─", c.style(t.Border, t.Panel))
+		c.put(x+i, list-1, "─", c.style(t.Border, t.Panel))
 	}
 
 	s.after = x + w - 1
@@ -643,19 +718,23 @@ func (a *App) drawSearch() {
 			at += len(l) + 3
 		}
 	}
-	bg := t.Panel
-	if s.marked {
-		bg = t.Sel
+	field := func(y int, text, hint string, active bool) {
+		bg := t.Panel
+		if s.marked && active {
+			bg = t.Sel
+		}
+		room := s.toggleX - x - 4
+		end := c.text(x+2, y, room, tail(text, room-1), c.style(t.FG, bg))
+		if text == "" {
+			c.text(x+2, y, room, hint, dim)
+		}
+		if active {
+			c.scr.ShowCursor(end, y)
+		}
 	}
-	room := s.toggleX - x - 4
-	shown := a.input
-	for len(shown) > 0 && displaywidth.String(shown) > room-1 { // keep the end in sight
-		_, n := utf8.DecodeRuneInString(shown)
-		shown = shown[n:]
-	}
-	c.scr.ShowCursor(c.text(x+2, y+1, room, shown, c.style(t.FG, bg)), y+1)
-	if a.input == "" {
-		c.text(x+2, y+1, room, "Search the project", dim)
+	field(y+1, s.query, "Search the project", !s.onWith)
+	if s.showWith {
+		field(y+2, s.with, "Replace with (empty deletes)", s.onWith)
 	}
 
 	row := slices.Index(s.rows, s.sel)
@@ -673,9 +752,9 @@ func (a *App) drawSearch() {
 		r := s.rows[s.top+i]
 		if r < 0 {
 			p := s.hits[s.rows[s.top+i+1]].path
-			at := c.text(x+2, y+3+i, w-4, filepath.Base(p), c.style(t.Accent, t.Panel).Bold(true))
+			at := c.text(x+2, list+i, w-4, filepath.Base(p), c.style(t.Accent, t.Panel).Bold(true))
 			if dir := filepath.Dir(p); dir != "." {
-				c.text(at+2, y+3+i, x+w-4-at, dir, dim)
+				c.text(at+2, list+i, x+w-4-at, dir, dim)
 			}
 			continue
 		}
@@ -683,22 +762,32 @@ func (a *App) drawSearch() {
 		if r == s.sel {
 			bg = t.Sel
 		}
-		c.fill(x+1, y+3+i, w-2, 1, bg)
-		c.drawHit(&s.hits[r], x+2, y+3+i, w-4, bg)
+		c.fill(x+1, list+i, w-2, 1, bg)
+		var swaps []swap
+		if h := &s.hits[r]; s.showWith && s.m != nil && !s.replace {
+			swaps = s.m.swaps(h.text, s.with)
+		}
+		c.drawHit(&s.hits[r], swaps, x+2, list+i, w-4, bg)
 	}
 
 	st := dim
-	if s.err != nil {
+	if s.asking || s.note != "" {
+		st = c.style(t.Warn, t.Panel)
+	} else if s.err != nil {
 		st = c.style(t.Error, t.Panel)
 	}
-	end := c.text(x+2, y+3+s.n, w-4, s.info(), st)
-	if hint := "Alt+C case  Alt+W word  Alt+R regex"; x+w-2-len(hint) > end+2 {
-		c.text(x+w-2-len(hint), y+3+s.n, len(hint), hint, dim)
+	end := c.text(x+2, list+s.n, w-4, s.info(), st)
+	hint := "Tab replace  Alt+C case  Alt+W word  Alt+R regex"
+	if s.onWith {
+		hint = "Enter replace all  Del skip line  Shift+Del skip file"
+	}
+	if x+w-2-len(hint) > end+2 {
+		c.text(x+w-2-len(hint), list+s.n, len(hint), hint, dim)
 	}
 }
 
 // drawHit shows a line without its indentation, the first match in sight.
-func (c *Canvas) drawHit(h *hit, x, y, w int, bg tcell.Color) {
+func (c *Canvas) drawHit(h *hit, swaps []swap, x, y, w int, bg tcell.Color) {
 	t := c.theme
 	num := fmt.Sprint(h.line + 1)
 	c.text(x+max(0, 6-len(num)), y, w, num, c.style(t.Dim, bg))
@@ -717,15 +806,25 @@ func (c *Canvas) drawHit(h *hit, x, y, w int, bg tcell.Color) {
 	if cut {
 		x = c.text(x, y, end-x, "…", c.style(t.Dim, bg))
 	}
-	draw := func(to int, bg tcell.Color) {
+	draw := func(to int, st Style) {
 		if to > from {
-			x = c.text(x, y, end-x, strings.ReplaceAll(h.text[from:to], "\t", " "), c.style(t.FG, bg))
+			x = c.text(x, y, end-x, strings.ReplaceAll(h.text[from:to], "\t", " "), st)
 			from = to
 		}
 	}
-	for _, r := range h.at {
-		draw(r[0], bg)
-		draw(r[1], t.Match)
+	plain := c.style(t.FG, bg)
+	for _, w := range swaps {
+		draw(w.from, plain)
+		draw(w.to, c.style(t.Error, bg).StrikeThrough(true))
+		x = c.text(x, y, end-x, strings.NewReplacer("\t", " ", "\n", "⏎").Replace(w.text), c.style(t.ANSI[2], bg).Bold(true))
 	}
-	draw(len(h.text), bg)
+	if swaps != nil {
+		draw(len(h.text), plain)
+		return
+	}
+	for _, r := range h.at {
+		draw(r[0], plain)
+		draw(r[1], c.style(t.FG, t.Match))
+	}
+	draw(len(h.text), plain)
 }

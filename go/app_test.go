@@ -347,7 +347,7 @@ func TestRandomInput(t *testing.T) {
 				case n < 75:
 					ctrl(a, string(ctrls[r.Intn(len(ctrls))]))
 				case n < 96:
-					btn := []tcell.ButtonMask{tcell.ButtonPrimary, tcell.ButtonPrimary, tcell.ButtonPrimary, tcell.ButtonNone, tcell.ButtonNone, tcell.ButtonMiddle, tcell.WheelUp, tcell.WheelDown, tcell.ButtonSecondary}[r.Intn(9)]
+					btn := []tcell.ButtonMask{tcell.ButtonPrimary, tcell.ButtonPrimary, tcell.ButtonPrimary, tcell.ButtonNone, tcell.ButtonNone, tcell.ButtonMiddle, tcell.WheelUp, tcell.WheelDown, tcell.ButtonSecondary, tcell.WheelRight}[r.Intn(10)]
 					a.handle(tcell.NewEventMouse(r.Intn(scr.w), r.Intn(scr.h), btn, 0))
 				case n < 97:
 					scr.w, scr.h = 5+r.Intn(130), 3+r.Intn(40)

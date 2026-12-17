@@ -33,6 +33,9 @@ type Doc struct {
 	lspKey   string
 	diags    map[*Client][]Diag
 	editedAt time.Time
+
+	wide    int    // see longest
+	wideFor [2]int // the version and tab size it was measured for
 }
 
 func readFile(path string) (text string, crlf bool, st fs.FileInfo, err error) {

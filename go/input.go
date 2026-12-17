@@ -342,8 +342,7 @@ func (a *App) inputChanged() {
 	case modeOpen, modePick:
 		a.filterFiles()
 	case modeSearch:
-		a.search.keep = nil
-		a.startSearch()
+		a.searchChanged()
 	case modeFind:
 		if a.input != "" {
 			a.findFrom(a.findOrigin, false)
@@ -354,6 +353,10 @@ func (a *App) inputChanged() {
 }
 
 func (a *App) promptKey(name, text string) {
+	if a.mode == modeSearch && a.search.asking {
+		a.searchKey(name, text)
+		return
+	}
 	if name == "esc" || name == "ctrl+c" || name == "ctrl+q" {
 		a.pendingPath, a.closeAfterSave = "", false
 		a.setMode(modeNone) // a found match stays selected
@@ -564,7 +567,7 @@ func (a *App) mouse(ev *tcell.EventMouse) {
 		return
 	}
 	switch {
-	case btn&(tcell.WheelUp|tcell.WheelDown) != 0:
+	case btn&(tcell.WheelUp|tcell.WheelDown|tcell.WheelLeft|tcell.WheelRight) != 0:
 		kind = mouseWheel
 	case held != 0 && a.button != 0:
 		kind = mouseDrag
@@ -609,24 +612,31 @@ func (a *App) termMouse(p *Pane, kind mouseKind, btn tcell.ButtonMask, mod tcell
 }
 
 func (a *App) mouseWheel(btn tcell.ButtonMask, mod tcell.ModMask, x, y int) {
-	n := 3
-	if btn&tcell.WheelUp != 0 {
-		n = -3
-	}
+	dx, dy := wheelAmount(btn)
 	if x < a.edge() {
-		a.treeTop = max(0, a.treeTop+n) // drawTree clamps the other end
+		a.treeSlide.add(dy)
 		return
 	}
 	p := a.panes.at(x, y)
 	if p == nil || p.view() == nil {
 		return
 	}
-	if v := p.view(); v.Term != nil {
-		a.termMouse(p, mouseWheel, btn, mod, x, y)
-	} else {
-		v.Top = v.Doc.rowsFrom(v.Top, n)
-		v.Follow = false
+	v := p.view()
+	if v.Term != nil {
+		if dy != 0 {
+			a.termMouse(p, mouseWheel, btn, mod, x, y)
+		}
+		return
 	}
+	if mod&(tcell.ModShift|tcell.ModAlt) != 0 && dx == 0 { // for mice with one wheel
+		dx, dy = dy*2, 0
+	}
+	if dx != 0 {
+		v.slideX.add(dx)
+	} else {
+		v.slideY.add(dy)
+	}
+	v.Follow = false
 }
 
 func (p *Pane) tabAt(x int) int {
@@ -664,6 +674,9 @@ func (a *App) mousePress(btn tcell.ButtonMask, mod tcell.ModMask, x, y int) {
 	}
 	if left && e > 0 && x == e {
 		a.grab = grabSidebar
+		return
+	}
+	if left && a.barPress(x, y) {
 		return
 	}
 	if div := a.panes.dividerAt(x, y); left && div != nil {
@@ -764,6 +777,8 @@ func (a *App) mouseMove(kind mouseKind, btn tcell.ButtonMask, mod tcell.ModMask,
 	case grabDivider:
 		a.grabPane.moveDivider(x, y)
 		a.relayout()
+	case grabBar:
+		a.barMove(x, y)
 	case grabSidebar:
 		a.sidebarW = max(14, x)
 		a.relayout()

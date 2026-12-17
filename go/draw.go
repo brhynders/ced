@@ -212,17 +212,23 @@ func (p *Pane) scrollToCursor(v *View) {
 		top = max(top, line+m+1-h)
 		col, w := v.col(v.Pos), p.textW(v)
 		if col < v.Left {
-			v.Left = max(0, col-8)
+			v.Left, v.slideX.left = max(0, col-8), 0
 		}
 		if col >= v.Left+w {
-			v.Left = col - w + 1
+			v.Left, v.slideX.left = col-w+1, 0
 			if w > 16 {
 				v.Left += 8
 			}
 		}
 		v.Follow = false
 	}
-	v.Top = d.rowsFrom(0, min(top, total-1))
+	to, from := min(top, total-1), d.row(v.Top)
+	v.slideY.left = 0
+	if dist := abs(to - from); smooth() && v.drawn && dist > 2 && dist <= 2*h && !d.Fold.IsLineHidden(v.Top) {
+		v.slideY.add(to - from)
+		return
+	}
+	v.Top = d.rowsFrom(0, to)
 }
 
 // matchedBrackets finds the pair at the cursor, caching the last answer.
@@ -247,6 +253,10 @@ func (a *App) matchedBrackets(v *View) bool {
 
 func (a *App) drawEditor(p *Pane, v *View) {
 	p.scrollToCursor(v)
+	v.drawn = true
+	if v.slideY.left != 0 {
+		a.stale = true
+	}
 	c, t, d := a.c, a.c.theme, v.Doc
 	h, tx, tw, gw := p.rows(), p.textX(v), p.textW(v), v.gutter()
 	focused := p == a.focus
@@ -387,6 +397,7 @@ var help = []string{
 	"Ctrl+N  new file       Ctrl+Q  quit           Ctrl+B  toggle sidebar",
 	"Ctrl+F  find           F3      find next      Ctrl+G  go to line",
 	"Alt+S   search the project (or Ctrl+F twice)  F4      next result",
+	"        then Tab to replace; Shift+wheel scrolls sideways",
 	"Ctrl+Z  undo           Ctrl+Y  redo           Ctrl+/  toggle comment",
 	"Ctrl+X  cut            Ctrl+C  copy           Ctrl+V  paste",
 	"Ctrl+A  select all     Tab     indent         S-Tab   dedent",
@@ -702,6 +713,7 @@ func (a *App) draw() {
 	}
 	a.curY = -1
 	a.relayout()
+	a.slideAll()
 	e := a.edge()
 	if e == 0 {
 		a.treeFocus = false
@@ -745,16 +757,9 @@ func (a *App) draw() {
 	c.flushLines()
 	for _, p := range leaves {
 		a.paneTabs(p)
-		v, rows := p.view(), p.rows()
-		if v == nil || v.Doc == nil || v.Doc.rowCount() <= rows {
-			continue
-		}
-		total := v.Doc.rowCount() // scrollbar on the right border
-		size := max(1, rows*rows/total)
-		at := v.Doc.row(v.Top) * (rows - size) / (total - 1)
-		for i := range size {
-			c.put(p.x1, p.y0+3+at+i, "┃", c.style(t.Dim, t.BG))
-		}
+	}
+	for _, p := range leaves { // after the tabs, which share borders
+		a.drawBars(p)
 	}
 	a.drawStatus()
 	a.drawAssist()

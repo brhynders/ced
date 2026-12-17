@@ -20,6 +20,9 @@ type View struct {
 	Goal        int // column remembered by vertical moves, -1 when unset
 	Top, Left   int // first visible line and column
 	Follow      bool
+	slideX      slide
+	slideY      slide
+	drawn       bool     // has been on screen, so it can scroll from there
 	stops       [][2]Pos // tab stops of the snippet being filled in
 	stopAt      int
 	closers     []Pos // auto-inserted closers that typing or Backspace can consume

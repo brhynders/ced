@@ -100,6 +100,19 @@ ignores case. In a Git repository ignored files are skipped, elsewhere only
 `node_modules` and `__pycache__`. Binary files, links and files over 16 MB are
 skipped too, and the list stops at 5000 lines.
 
+Tab opens a second field for replacing. The list previews each change; Delete
+skips a line and Shift+Delete a whole file. Enter then asks before replacing
+everything that is listed, and Ctrl+Z in the panel undoes it. Files are saved,
+except those that had unsaved edits before. With Alt+R, `$1` or `${name}`
+insert groups, `$&` the whole match, `\n` and `\t` a line break and a tab.
+
+## Scrolling
+
+Shift+wheel, Alt+wheel or a sideways wheel scroll long lines. Both scrollbars
+can be dragged. Between two panes the bar lies on the border: drag it along the
+border to scroll, across it to resize. `"smoothScroll": false` turns off the
+animation, for instance on a slow connection.
+
 ## Files and terminals
 
 Right click in the sidebar (or press M) to create, rename or delete. Click
@@ -122,6 +135,7 @@ running.
       "formatOnSave": false,   // runs the project's own prettier if it has one
       "reindentOnPaste": true,
       "formatOnPaste": false,
+      "smoothScroll": true,
       "theme": "my-theme.json", // a VS Code color theme, relative to ~/.config/ced
       "lsp": true,
       "servers": {             // change a built-in server, or add one
@@ -140,7 +154,8 @@ running.
     userlang.go    language folders           languages/     built-in rules, schema
     lang.go        rules and grammars          app.go       commands, panes, files
     highlight.go   incremental TextMate        draw.go      everything on screen
-    search.go      project search
+    search.go      project search             replace.go    replacing in the project
+    scroll.go      scrolling, scrollbars
     files.go       sidebar menu, trash         paste.go       indentation of pasted code
     lsp.go         language server client      assist.go    completion, rename...
     theme.go       colors                      input.go     keys and mouse

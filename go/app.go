@@ -55,6 +55,7 @@ const ( // what the held mouse button is doing
 	grabSidebar
 	grabTab
 	grabFile
+	grabBar
 )
 
 type App struct {
@@ -87,6 +88,9 @@ type App struct {
 	jumps      []place
 	menu       *menu
 	search     Search
+	treeSlide  slide
+	replaced   []replaced // what the last project-wide replacement did
+	replacing  bool
 	target     string // the file that a sidebar command is about
 	trashErr   error
 	langStamp  string
@@ -103,7 +107,10 @@ type App struct {
 	grab       grabKind
 	grabPane   *Pane // text, term, tab: the pane; divider: the split
 	grabPath   string
-	dragging   bool // tab, file: moved far enough to be a drag
+	bar        bar
+	barDiv     *Pane // the divider that the bar lies on
+	barOff     int   // where the thumb is held
+	dragging   bool  // tab, file: moved far enough to be a drag
 	mx, my     int
 	pressX     int
 	pressY     int
@@ -531,6 +538,10 @@ func (a *App) requestClose() {
 }
 
 func (a *App) requestQuit() {
+	if a.replacing {
+		a.say("Still replacing; try again in a moment")
+		return
+	}
 	dirty, busy := false, false
 	a.eachView(func(_ *Pane, _ int, v *View) bool {
 		dirty = dirty || v.Doc != nil && v.Doc.Buf.Dirty()
