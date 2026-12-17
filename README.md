@@ -115,14 +115,19 @@ insert groups, `$&` the whole match, `\n` and `\t` a line break and a tab.
 
 Shift+wheel, Alt+wheel or a sideways wheel scroll long lines. Both scrollbars
 can be dragged. Between two panes the bar lies on the border: drag it along the
-border to scroll, across it to resize. `"smoothScroll": false` turns off the
-animation, for instance on a slow connection.
+border to scroll, across it to resize. `"smoothScroll": true` glides line
+by line instead of jumping three lines at a time.
 
 ## Files and terminals
 
+Ctrl+click selects several items, Alt+click or Shift+click a range, and so does
+Shift+Up/Down. Delete, dragging and the menu then act on all of them. Drag files
+or folders onto a folder to move them (below the files means the project folder),
+or onto a pane to open them. Esc drops the selection.
+
 Right click in the sidebar (or press M) to create, rename or delete. Click
 anywhere in it, also below the files, or press Ctrl+E to use its keys:
-N new file, F new folder, E rename, Delete. One click opens a file and stays in
+N new file, F new folder, E rename, D or Delete. One click opens a file and stays in
 the sidebar; a double click or Enter goes on to the text. Names may contain folders, as in
 `sub/dir/file.go`. Open tabs follow a rename. Deleting moves to the desktop's
 trash (`~/.local/share/Trash`); where that is impossible, ced asks again before
@@ -141,7 +146,7 @@ running.
       "formatOnSave": false,   // runs the project's own prettier if it has one
       "reindentOnPaste": true,
       "formatOnPaste": false,
-      "smoothScroll": true,
+      "smoothScroll": false,
       "theme": "my-theme.json", // a VS Code color theme, relative to ~/.config/ced
       "lsp": true,
       "servers": {             // change a built-in server, or add one
@@ -164,14 +169,14 @@ All of this is in `go/`:
     highlight.go   incremental TextMate        draw.go      everything on screen
     search.go      project search             replace.go    replacing in the project
     scroll.go      scrolling, scrollbars
+    select.go      sidebar selection, moving
     files.go       sidebar menu, trash         paste.go       indentation of pasted code
     lsp.go         language server client      assist.go    completion, rename...
     theme.go       colors                      input.go     keys and mouse
     fold/          folding                     format.go    external formatters
 
 `go test ./...` includes a run of random keys, mouse events and resizes against
-a fake screen. See THIRD_PARTY.md for code and data taken from other projects.
-
+a fake screen.
 The folder above it holds the first version, written in C with tree-sitter. It
 is no longer developed; see [C-VERSION.md](C-VERSION.md).
 

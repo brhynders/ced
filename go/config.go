@@ -21,7 +21,7 @@ type Settings struct {
 	// FormatOnPaste also lets a language server format them.
 	ReindentOnPaste *bool
 	FormatOnPaste   bool
-	SmoothScroll    *bool // default true
+	SmoothScroll    bool  // glide instead of jumping three lines
 	LSP             *bool // default true: run language servers found in PATH
 	Servers         map[string]Server
 	// Language ID -> command reading the file on stdin and writing the result

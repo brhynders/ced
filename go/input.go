@@ -374,12 +374,12 @@ func (a *App) promptKey(name, text string) {
 	case modeDelete:
 		if answer == "y" {
 			a.setMode(modeNone)
-			a.deleteFile(false)
+			a.deleteTargets(false)
 		}
 	case modeDeleteForever:
 		if answer == "d" {
 			a.setMode(modeNone)
-			a.deleteFile(true)
+			a.deleteTargets(true)
 		}
 	case modeClose:
 		if answer == "s" {
@@ -502,6 +502,22 @@ func (v *View) gotoLine(n int) {
 
 func (a *App) treeKey(name, text string) {
 	t, n, page := a.tree, a.tree.Nodes[a.treeSel], a.treeRows()
+	if bare, ok := strings.CutPrefix(name, "shift+"); ok {
+		if step := map[string]int{"up": -1, "down": 1, "pgup": -page, "pgdn": page, "home": -len(t.Nodes), "end": len(t.Nodes)}[bare]; step != 0 {
+			a.markTo(a.treeSel + step)
+			a.treeShowSel()
+			return
+		}
+	}
+	switch name {
+	case "up", "down", "pgup", "pgdn", "home", "end", "left", "right":
+		a.clearMarks()
+	case "esc":
+		if len(a.marks) > 0 {
+			a.clearMarks()
+			return
+		}
+	}
 	switch name {
 	case "up":
 		a.treeSel--
@@ -532,7 +548,6 @@ func (a *App) treeKey(name, text string) {
 	case "esc":
 		a.treeFocus = false
 	case "delete", "backspace":
-		a.target = n.Path
 		a.askDelete()
 	}
 	switch text {
@@ -541,8 +556,13 @@ func (a *App) treeKey(name, text string) {
 	case "r":
 		a.refreshTree()
 		a.say("Refreshed")
+	case "d":
+		a.askDelete()
 	case "n", "f", "e":
 		a.target = n.Path
+		if l := a.selection(); text == "e" && len(a.marks) == 1 && len(l) == 1 {
+			a.target = l[0]
+		}
 		a.askName(map[string]Mode{"n": modeNewFile, "f": modeNewFolder, "e": modeRenameFile}[text])
 	case "m":
 		a.openMenu(min(4+2*n.Depth, a.edge()), 4+a.treeSel-a.treeTop)
@@ -690,6 +710,9 @@ func (a *App) mousePress(btn tcell.ButtonMask, mod tcell.ModMask, x, y int) {
 			if i < len(a.tree.Nodes) {
 				a.treeSel = i
 			}
+			if !a.marks[a.tree.Nodes[a.treeSel].Path] {
+				a.clearMarks()
+			}
 			a.openMenu(x+1, y)
 			return
 		}
@@ -697,9 +720,22 @@ func (a *App) mousePress(btn tcell.ButtonMask, mod tcell.ModMask, x, y int) {
 			return
 		}
 		if x < 1 || y < 3 || y >= 3+a.treeRows() || i >= len(a.tree.Nodes) {
+			a.clearMarks()
 			a.treeFocus = true // beside the files: the keys now act on the selected one
 			a.treeShowSel()
 			return
+		}
+		if mod&tcell.ModCtrl != 0 {
+			a.toggleMark(i)
+			a.treeFocus = true
+			return
+		} else if mod&(tcell.ModAlt|tcell.ModShift) != 0 { // many terminals keep Shift+click
+			a.markTo(i)
+			a.treeFocus = true
+			return
+		}
+		if !a.marks[a.tree.Nodes[i].Path] { // else they may all be dragged
+			a.clearMarks()
 		}
 		a.treeFocus, a.treeSel = true, i
 		a.grab, a.grabPath = grabFile, a.tree.Nodes[i].Path // opens on release, unless dragged
@@ -785,7 +821,14 @@ func (a *App) mouseMove(kind mouseKind, btn tcell.ButtonMask, mod tcell.ModMask,
 	case grabTab, grabFile:
 		if abs(x-a.pressX) > 1 || y != a.pressY {
 			i := a.tree.Index(a.grabPath)
-			a.dragging = a.grab == grabTab || i >= 0 && !a.tree.Nodes[i].IsDir
+			a.dragging = a.grab == grabTab || i > 0 // not the project folder
+			if a.grab == grabFile && x < a.edge() { // scroll at the ends
+				if y <= 3 {
+					a.treeSlide.add(-1)
+				} else if y >= 2+a.treeRows() {
+					a.treeSlide.add(1)
+				}
+			}
 		}
 		if !release {
 			return
@@ -793,6 +836,7 @@ func (a *App) mouseMove(kind mouseKind, btn tcell.ButtonMask, mod tcell.ModMask,
 		if a.dragging {
 			a.finishDrop()
 		} else if a.grab == grabFile && x == a.pressX && y == a.pressY && a.tree.Nodes[a.treeSel].Path == a.grabPath {
+			a.clearMarks()
 			a.treeActivate()
 			// One click shows the file but stays here, so that Delete and the
 			// other keys act on it. Two clicks or Enter go to the text.

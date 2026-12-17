@@ -8,8 +8,8 @@ import (
 	"github.com/gdamore/tcell/v3"
 )
 
-// slide is scrolling that is still to happen. A terminal can't move text by
-// less than a cell, so larger moves are spread over a few frames instead.
+// slide is scrolling that is still to happen: all of it on the next frame, or
+// with smoothScroll spread over a few.
 type slide struct {
 	left int
 	last time.Time
@@ -22,15 +22,13 @@ func (s *slide) add(n int) {
 	s.left = max(-300, min(s.left+n, 300))
 }
 
-func smooth() bool { return settings.SmoothScroll == nil || *settings.SmoothScroll }
-
 // step returns how far to move now: fast at first, then slowing down.
 func (s *slide) step(now time.Time) int {
 	n := s.left
-	if n == 0 || now.Sub(s.last) < 10*time.Millisecond {
+	if n == 0 || settings.SmoothScroll && now.Sub(s.last) < 10*time.Millisecond {
 		return 0
 	}
-	if smooth() {
+	if settings.SmoothScroll {
 		if n/3 != 0 {
 			n /= 3
 		} else {

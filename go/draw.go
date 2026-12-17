@@ -153,6 +153,7 @@ func (a *App) drawTree() {
 	nodes := a.tree.Nodes
 	a.treeSel = min(a.treeSel, len(nodes)-1)
 	a.treeTop = max(0, min(a.treeTop, len(nodes)-h))
+	drop := a.treeDrop(a.mx, a.my)
 	open := ""
 	if v := a.cur(); v != nil {
 		open = v.Doc.Path
@@ -167,8 +168,16 @@ func (a *App) drawTree() {
 		if open != "" && n.Path == open {
 			fg, bg = t.Accent, t.Line
 		}
-		if i == a.treeSel && a.treeFocus {
+		if a.marks[n.Path] && i > 0 {
 			bg = t.Sel
+		} else if i == a.treeSel && a.treeFocus {
+			bg = t.Sel
+			if len(a.marks) > 0 { // the cursor, but not selected
+				bg = t.Line
+			}
+		}
+		if drop != "" && (n.Path == drop || strings.HasPrefix(n.Path, drop+"/")) {
+			bg = t.Drop
 		}
 		c.fill(1, 3+y, e-1, 1, bg)
 		x := min(1+n.Depth*2, e-6)
@@ -224,7 +233,7 @@ func (p *Pane) scrollToCursor(v *View) {
 	}
 	to, from := min(top, total-1), d.row(v.Top)
 	v.slideY.left = 0
-	if dist := abs(to - from); smooth() && v.drawn && dist > 2 && dist <= 2*h && !d.Fold.IsLineHidden(v.Top) {
+	if dist := abs(to - from); settings.SmoothScroll && v.drawn && dist > 2 && dist <= 2*h && !d.Fold.IsLineHidden(v.Top) {
 		v.slideY.add(to - from)
 		return
 	}
@@ -413,7 +422,8 @@ var help = []string{
 	"Ctrl+\\  split right    Ctrl+]  split down     Ctrl+O  next pane",
 	"Alt+arrows  move between panes",
 	"In the sidebar: right click or M for a menu, N new file, F new folder,",
-	"E rename, Delete moves to the trash.",
+	"E rename, D or Delete to the trash. Ctrl+click or Shift+arrows select more;",
+	"drag onto a folder to move.",
 	"Drag tabs or files onto a pane or its edges; drag borders to resize.",
 	"In terminals only Ctrl+T, Ctrl+Q, F2, Alt+arrows, Ctrl+PgUp/PgDn and",
 	"Shift+PgUp/PgDn (history) are ced's; close one with exit or its x.",
@@ -470,9 +480,9 @@ func (a *App) drawStatus() {
 	case modeRenameFile:
 		label = fmt.Sprintf("Rename %s to:", filepath.Base(a.target))
 	case modeDelete:
-		label = fmt.Sprintf("Move %s to the trash?%s  [y]es  [Esc] cancel", a.rel(a.target), a.unsavedNote())
+		label = fmt.Sprintf("Move %s to the trash?%s  [y]es  [Esc] cancel", a.describe(a.targets), a.unsavedNote())
 	case modeDeleteForever:
-		label = fmt.Sprintf("No trash for %s (%v).  [d]elete permanently  [Esc] cancel", a.rel(a.target), a.trashErr)
+		label = fmt.Sprintf("No trash for %s (%v).  [d]elete permanently  [Esc] cancel", a.describe(a.targets), a.trashErr)
 	case modeSaveAs:
 		label = "Save as:"
 	case modeClose:
@@ -624,6 +634,9 @@ func (a *App) dropAt(x, y int) (r Drop) {
 
 func (a *App) drawDrag() {
 	c, t, d := a.c, a.c.theme, a.dropAt(a.mx, a.my)
+	if a.grab == grabFile && len(a.draggedFiles()) == 0 {
+		d.zone = zoneNone // folders can only go to other folders
+	}
 	switch d.zone {
 	case zoneTab:
 		p, x := d.p, d.p.x0+1
@@ -650,6 +663,9 @@ func (a *App) drawDrag() {
 		c.tint(x0, y0, x1, y1, t.Drop)
 	}
 	name := filepath.Base(a.grabPath)
+	if n := len(a.dragged()); a.grab == grabFile && n > 1 {
+		name = plural(n, "item")
+	}
 	if a.grab == grabTab {
 		name = a.grabPane.view().Name()
 	}
@@ -662,8 +678,18 @@ func (a *App) drawDrag() {
 }
 
 func (a *App) finishDrop() {
+	if to := a.treeDrop(a.mx, a.my); to != "" {
+		a.moveTo(to)
+		return
+	}
 	d := a.dropAt(a.mx, a.my)
 	var from *Pane
+	var files []string
+	if a.grab == grabFile {
+		if files = a.draggedFiles(); len(files) == 0 {
+			return
+		}
+	}
 	if a.grab == grabTab {
 		from = a.grabPane
 	}
@@ -679,7 +705,7 @@ func (a *App) finishDrop() {
 			d.index--
 		}
 		v = from.take(from.active)
-	} else if v = a.viewPath(absPath(a.root, a.grabPath)); v == nil {
+	} else if v = a.viewPath(absPath(a.root, files[0])); v == nil {
 		return
 	}
 	to, i := d.p, len(d.p.tabs)
@@ -689,6 +715,13 @@ func (a *App) finishDrop() {
 		i = d.index
 	}
 	a.addView(to, i, v)
+	if len(files) > 1 {
+		for k, f := range files[1:] {
+			if v := a.viewPath(absPath(a.root, f)); v != nil {
+				a.addView(to, i+1+k, v)
+			}
+		}
+	}
 	if from != nil && len(from.tabs) == 0 {
 		a.removePane(from)
 	}

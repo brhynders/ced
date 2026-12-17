@@ -239,13 +239,15 @@ func TestFileMenu(t *testing.T) {
 	// The same name again, and a trash that cannot be used.
 	_ = os.Mkdir(filepath.Join(dir, "sun"), 0o755)
 	a.target = filepath.Join(dir, "sun")
-	a.deleteFile(false)
+	a.targets = []string{a.target}
+	a.deleteTargets(false)
 	if _, err := os.Stat(filepath.Join(in, "files/sun.2")); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("XDG_DATA_HOME", "/proc")
 	a.target = filepath.Join(dir, "a.c")
-	a.deleteFile(false)
+	a.targets = []string{a.target}
+	a.deleteTargets(false)
 	if a.mode != modeDeleteForever || !has("a.c") {
 		t.Fatal(a.mode, a.msg)
 	}
@@ -288,8 +290,13 @@ func TestClickThenDelete(t *testing.T) {
 		t.Fatal("a click should open the file and stay in the sidebar")
 	}
 	sel := a.treeSel
+	typeText(a, "d")
+	if a.mode != modeDelete {
+		t.Fatal("d should delete too")
+	}
+	press(a, tcell.KeyEscape, "", 0)
 	press(a, tcell.KeyDelete, "", 0)
-	if a.mode != modeDelete || a.target != filepath.Join(dir, "a.c") || a.cur().Doc.Buf.String() != text {
+	if a.mode != modeDelete || a.targets[0] != filepath.Join(dir, "a.c") || a.cur().Doc.Buf.String() != text {
 		t.Fatal(a.mode, a.target)
 	}
 	typeText(a, "y")
@@ -308,5 +315,128 @@ func TestClickThenDelete(t *testing.T) {
 	typeText(a, "e")
 	if a.mode != modeNone || !a.cur().Doc.Buf.Dirty() {
 		t.Fatal("typing should edit")
+	}
+}
+
+func TestSelectAndMove(t *testing.T) {
+	a, scr, dir := testApp(t, 110, 34)
+	writeFiles(t, dir, "one.txt", "1", "two.txt", "2", "three.txt", "3", "into/two.txt", "other", "dir/in.txt", "in")
+	a.refreshTree()
+	a.draw()
+	at := func(name string) int { return 3 + a.tree.Index(filepath.Join(dir, name)) - a.treeTop }
+	has := func(p string) bool { _, err := os.Lstat(filepath.Join(dir, p)); return err == nil }
+	click := func(name string, mod tcell.ModMask) {
+		a.lastClick = time.Time{}
+		a.handle(tcell.NewEventMouse(5, at(name), tcell.ButtonPrimary, mod))
+		a.handle(tcell.NewEventMouse(5, at(name), tcell.ButtonNone, 0))
+		a.draw()
+	}
+	drag := func(from string, x, y int) {
+		a.handle(tcell.NewEventMouse(5, at(from), tcell.ButtonPrimary, 0))
+		a.handle(tcell.NewEventMouse(x, y, tcell.ButtonPrimary, 0))
+		a.draw()
+		a.handle(tcell.NewEventMouse(x, y, tcell.ButtonNone, 0))
+		a.draw()
+	}
+	names := func() string {
+		var out []string
+		for _, p := range a.selection() {
+			out = append(out, a.rel(p))
+		}
+		return strings.Join(out, " ")
+	}
+
+	click("one.txt", 0)
+	typeText(a, "e") // not typed into the file
+	press(a, tcell.KeyEscape, "", 0)
+	click("two.txt", tcell.ModCtrl)
+	click("three.txt", tcell.ModCtrl)
+	if names() != "one.txt three.txt two.txt" || a.cur().Name() != "one.txt" {
+		t.Fatal(names())
+	}
+	if click("three.txt", tcell.ModCtrl); names() != "one.txt two.txt" {
+		t.Fatal(names())
+	}
+	if typeText(a, "e"); a.mode != modeNone {
+		t.Fatal("renaming two files")
+	}
+	// Dragging one of them takes both along; a name that exists stays.
+	drag("one.txt", 5, at("into"))
+	b, _ := os.ReadFile(filepath.Join(dir, "into/two.txt"))
+	if !has("into/one.txt") || has("one.txt") || !has("two.txt") || string(b) != "other" || !strings.Contains(a.msg, "two.txt: it already exists") {
+		t.Fatal(a.msg)
+	}
+	if a.cur().Doc.Path != filepath.Join(dir, "into/one.txt") {
+		t.Fatal("the tab should follow", a.cur().Doc.Path)
+	}
+	// Onto a file means its folder, and below everything the project.
+	drag("three.txt", 5, at("into/one.txt"))
+	if !has("into/three.txt") {
+		t.Fatal(a.msg)
+	}
+	a.draw()
+	drag("into/three.txt", 5, 28)
+	if !has("three.txt") || has("into/three.txt") {
+		t.Fatal(a.msg)
+	}
+	a.draw()
+	// Nothing to do: the same folder, or a folder into itself.
+	drag("three.txt", 5, at("two.txt"))
+	drag("into", 5, at("into/two.txt"))
+	if a.mode != modeNone || !has("into/two.txt") {
+		t.Fatal(a.mode)
+	}
+	// A folder moves with all it has, but doesn't open in a pane.
+	drag("dir", 5, at("into"))
+	if !has("into/dir/in.txt") || has("dir") {
+		t.Fatal(a.msg)
+	}
+	a.draw()
+	tabs := len(a.focus.tabs)
+	drag("into", 70, 12)
+	if len(a.focus.tabs) != tabs || a.mode != modeNone {
+		t.Fatal("a folder was opened")
+	}
+	// Several files open together.
+	click("two.txt", 0)
+	tabs = len(a.focus.tabs)
+	click("three.txt", tcell.ModCtrl)
+	click("crlf.txt", tcell.ModCtrl)
+	drag("two.txt", 70, 15)
+	if len(a.focus.tabs) != tabs+3 {
+		t.Fatal(tabs, len(a.focus.tabs))
+	}
+	// A range with the keyboard or Alt+click; a folder covers its contents.
+	a.clearMarks()
+	click("three.txt", 0)
+	press(a, tcell.KeyDown, "", tcell.ModShift)
+	if names() != "three.txt two.txt" {
+		t.Fatal(names())
+	}
+	press(a, tcell.KeyUp, "", tcell.ModShift)
+	if names() != "three.txt" {
+		t.Fatal(names())
+	}
+	click("into", 0) // closes it
+	click("into", 0)
+	click("into/two.txt", tcell.ModAlt)
+	if names() != "into" {
+		t.Fatal(names())
+	}
+	click("three.txt", tcell.ModCtrl)
+	press(a, tcell.KeyDelete, "", 0)
+	a.draw()
+	if !strings.Contains(scr.text(), "Move 2 items to the trash?") {
+		t.Fatal(scr.text())
+	}
+	typeText(a, "y")
+	if has("into") || has("three.txt") || !has("two.txt") || len(a.marks) != 0 || !strings.Contains(a.msg, "Moved 2 items") {
+		t.Fatal(a.msg)
+	}
+	// Esc drops the selection first.
+	click("two.txt", 0)
+	press(a, tcell.KeyUp, "", tcell.ModShift)
+	if press(a, tcell.KeyEscape, "", 0); len(a.marks) != 0 || !a.treeFocus {
+		t.Fatal("Esc")
 	}
 }

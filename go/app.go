@@ -91,7 +91,10 @@ type App struct {
 	treeSlide  slide
 	replaced   []replaced // what the last project-wide replacement did
 	replacing  bool
-	target     string // the file that a sidebar command is about
+	target     string          // the file that a sidebar command is about
+	targets    []string        // what to delete
+	marks      map[string]bool // selected in the sidebar, if more than the current row
+	markFrom   string          // where a range starts
 	trashErr   error
 	langStamp  string
 	picked     func(int)

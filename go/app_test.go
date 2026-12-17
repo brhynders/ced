@@ -330,6 +330,7 @@ func TestRandomInput(t *testing.T) {
 			r := rand.New(rand.NewSource(seed))
 			a, scr, dir := testApp(t, 110, 34)
 			useFakeServer(t, a)
+			settings.SmoothScroll = r.Intn(2) == 0
 			a.openPath(filepath.Join(dir, "a.c"))
 			step := 0
 			defer func() {
@@ -348,7 +349,7 @@ func TestRandomInput(t *testing.T) {
 					ctrl(a, string(ctrls[r.Intn(len(ctrls))]))
 				case n < 96:
 					btn := []tcell.ButtonMask{tcell.ButtonPrimary, tcell.ButtonPrimary, tcell.ButtonPrimary, tcell.ButtonNone, tcell.ButtonNone, tcell.ButtonMiddle, tcell.WheelUp, tcell.WheelDown, tcell.ButtonSecondary, tcell.WheelRight}[r.Intn(10)]
-					a.handle(tcell.NewEventMouse(r.Intn(scr.w), r.Intn(scr.h), btn, 0))
+					a.handle(tcell.NewEventMouse(r.Intn(scr.w), r.Intn(scr.h), btn, mods[r.Intn(len(mods))]))
 				case n < 97:
 					scr.w, scr.h = 5+r.Intn(130), 3+r.Intn(40)
 					a.handle(tcell.NewEventResize(scr.w, scr.h))

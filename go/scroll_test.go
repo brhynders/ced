@@ -24,6 +24,7 @@ func settle(t *testing.T, a *App) (frames int) {
 
 func TestScrolling(t *testing.T) {
 	a, scr, dir := testApp(t, 100, 30)
+	settings.SmoothScroll = true
 	long := strings.Repeat("0123456789", 30)
 	writeFiles(t, dir, "long.txt", strings.Repeat("short\n", 50)+"\t日本"+long+"END\n"+strings.Repeat("short\n", 100))
 	a.openPath(filepath.Join(dir, "long.txt"))
@@ -136,11 +137,14 @@ func TestScrolling(t *testing.T) {
 	if drag(b.from+b.at+1, y, b.from+b.at+1, y-4); p.y1 != y-4 || v.Left != 0 {
 		t.Fatal("should resize", p.y1, y, v.Left)
 	}
-	off := false
-	settings.SmoothScroll = &off
+	settings.SmoothScroll = false // the default
 	v.Top = 0
 	wheel(tcell.WheelDown, 0)
 	if a.draw(); v.Top != 3 || a.stale {
+		t.Fatal(v.Top)
+	}
+	wheel(tcell.WheelDown, 0) // right after
+	if a.draw(); v.Top != 6 {
 		t.Fatal(v.Top)
 	}
 }

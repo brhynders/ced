@@ -37,22 +37,43 @@ func (a *App) openMenu(x, y int) {
 	n := a.tree.Nodes[a.treeSel]
 	a.setMode(modeMenu)
 	a.target = n.Path
+	if list := a.selection(); len(list) > 1 {
+		a.placeMenu(x, y, []menuItem{
+			{"Open the files", "", (*App).openSelection},
+			{fmt.Sprintf("Delete %d items", len(list)), "d", (*App).askDelete},
+		})
+		return
+	}
 	open := menuItem{"Open", "Enter", (*App).treeActivate}
 	if n.IsDir && n.Open {
 		open.label = "Collapse"
 	} else if n.IsDir {
 		open.label = "Expand"
 	}
-	m := &menu{x: x, y: y, items: []menuItem{
+	items := []menuItem{
 		open,
 		{"New file...", "n", func(a *App) { a.askName(modeNewFile) }},
 		{"New folder...", "f", func(a *App) { a.askName(modeNewFolder) }},
-	}}
-	if a.treeSel > 0 { // the project folder itself stays
-		m.items = append(m.items,
-			menuItem{"Rename...", "e", func(a *App) { a.askName(modeRenameFile) }},
-			menuItem{"Delete", "Del", (*App).askDelete})
 	}
+	if a.treeSel > 0 { // the project folder itself stays
+		items = append(items,
+			menuItem{"Rename...", "e", func(a *App) { a.askName(modeRenameFile) }},
+			menuItem{"Delete", "d", (*App).askDelete})
+	}
+	a.placeMenu(x, y, items)
+}
+
+func (a *App) openSelection() {
+	for _, p := range a.selection() {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			a.openPath(absPath(a.root, p))
+		}
+	}
+	a.clearMarks()
+}
+
+func (a *App) placeMenu(x, y int, items []menuItem) {
+	m := &menu{x: x, y: y, items: items}
 	for _, it := range m.items {
 		m.w = max(m.w, len(it.label)+len(it.key)+8)
 	}
@@ -114,6 +135,10 @@ func (a *App) targetDir() string {
 }
 
 func (a *App) askName(m Mode) {
+	if m == modeRenameFile && len(a.marks) > 1 {
+		a.say("Only one item can be renamed at a time")
+		return
+	}
 	if m == modeRenameFile && a.target == a.root {
 		return
 	}
@@ -196,77 +221,85 @@ func (a *App) renameFile(name string) {
 		return
 	}
 	if err == nil {
-		was, _ := os.Lstat(old)
-		if st, e := os.Lstat(p); e == nil && !os.SameFile(was, st) {
-			err = errors.New("it already exists")
-		} else {
-			err = os.Rename(old, p)
-		}
+		err = a.moveFile(old, p)
 	}
 	if err != nil {
 		a.say("Can't rename to %s: %v", name, reason(err))
 		return
 	}
-	for _, d := range a.docsAt(old) { // open tabs follow, with their edits and undo
-		d.setPath(p + strings.TrimPrefix(d.Path, old))
-	}
-	a.filesChanged(old, 3)
-	a.filesChanged(p, 1)
+	a.clearMarks()
 	a.showFile(p)
 	a.say("Renamed to %s", a.rel(p))
 }
 
 func (a *App) askDelete() {
-	if a.target != a.root {
+	if list := a.selection(); len(list) > 0 {
 		a.setMode(modeDelete)
+		a.targets = list
 	}
 }
 
 func (a *App) unsavedNote() string {
-	for _, d := range a.docsAt(a.target) {
-		if d.Buf.Dirty() {
-			return " (it has unsaved edits, which stay open)"
+	for _, p := range a.targets {
+		for _, d := range a.docsAt(p) {
+			if d.Buf.Dirty() {
+				return " (unsaved edits stay open)"
+			}
 		}
 	}
 	return ""
 }
 
-func (a *App) deleteFile(forever bool) {
-	p := a.target
-	_, err := os.Lstat(p)
-	if err != nil {
-		// someone else was faster
-	} else if forever {
-		err = os.RemoveAll(p)
-	} else if err = trash(p); err != nil {
-		a.trashErr = reason(err)
-		a.setMode(modeDeleteForever)
-		return
-	}
-	if err != nil {
-		a.say("Can't delete %s: %v", a.rel(p), reason(err))
-	} else if forever {
-		a.say("Deleted %s", a.rel(p))
-	} else {
-		a.say("Moved %s to the trash", a.rel(p))
-	}
-	focus, sel := a.treeFocus, a.treeSel
-	if _, e := os.Lstat(p); e != nil {
-		for _, d := range a.docsAt(p) {
-			if d.Buf.Dirty() {
-				d.mtime = time.Time{} // saving creates it again
-				continue
-			}
-			for len(d.views) > 0 {
-				a.closeView(d.views[0])
-			}
+func (a *App) deleteTargets(forever bool) {
+	focus, sel := a.treeFocus, a.tree.Index(a.targets[0])
+	var failed error
+	var gone, noTrash []string
+	for _, p := range a.targets {
+		_, err := os.Lstat(p)
+		if err != nil {
+			// someone else was faster
+		} else if forever {
+			err = os.RemoveAll(p)
+		} else if err = trash(p); err != nil {
+			noTrash, a.trashErr = append(noTrash, p), reason(err)
+			continue
 		}
-		a.filesChanged(p, 3)
+		if err != nil {
+			failed = errors.Join(failed, fmt.Errorf("%s: %w", a.rel(p), reason(err)))
+		} else {
+			gone = append(gone, p)
+		}
+		if _, e := os.Lstat(p); e != nil {
+			for _, d := range a.docsAt(p) {
+				if d.Buf.Dirty() {
+					d.mtime = time.Time{} // saving creates it again
+					continue
+				}
+				for len(d.views) > 0 {
+					a.closeView(d.views[0])
+				}
+			}
+			a.filesChanged(p, 3)
+		}
 	}
+	switch {
+	case failed != nil:
+		a.say("Can't delete %s", firstLine(failed.Error()))
+	case len(gone) == 0:
+	case forever:
+		a.say("Deleted %s", a.describe(gone))
+	default:
+		a.say("Moved %s to the trash", a.describe(gone))
+	}
+	a.clearMarks()
 	a.refreshTree()
 	a.treeFocus = focus && a.edge() > 0
 	a.treeSel = max(0, min(sel, len(a.tree.Nodes)-1)) // closing tabs may have moved it
 	a.treeShowSel()
+	if len(noTrash) > 0 {
+		a.setMode(modeDeleteForever)
+		a.targets = noTrash
+	}
 }
 
 func (a *App) closeView(v *View) {
