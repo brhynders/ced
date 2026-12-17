@@ -386,6 +386,7 @@ var help = []string{
 	"Ctrl+P  open file      Ctrl+S  save           Ctrl+W  close tab",
 	"Ctrl+N  new file       Ctrl+Q  quit           Ctrl+B  toggle sidebar",
 	"Ctrl+F  find           F3      find next      Ctrl+G  go to line",
+	"Alt+S   search the project (or Ctrl+F twice)  F4      next result",
 	"Ctrl+Z  undo           Ctrl+Y  redo           Ctrl+/  toggle comment",
 	"Ctrl+X  cut            Ctrl+C  copy           Ctrl+V  paste",
 	"Ctrl+A  select all     Tab     indent         S-Tab   dedent",
@@ -763,6 +764,8 @@ func (a *App) draw() {
 	switch a.mode {
 	case modeOpen, modePick:
 		a.drawQuickOpen()
+	case modeSearch:
+		a.drawSearch()
 	case modeMenu:
 		a.drawMenu()
 	case modeHelp:

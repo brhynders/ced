@@ -251,6 +251,17 @@ func TestFileMenu(t *testing.T) {
 	if typeText(a, "d"); has("a.c") {
 		t.Fatal(a.msg)
 	}
+	// A click below the files focuses the sidebar and keeps the selection.
+	a.openPath(filepath.Join(dir, "b.py"))
+	a.draw()
+	click(5, 25, tcell.ButtonPrimary)
+	if !a.treeFocus || a.tree.Nodes[a.treeSel].Name != "b.py" {
+		t.Fatal("not focused", a.treeSel)
+	}
+	if typeText(a, "e"); a.mode != modeRenameFile || a.input != "b.py" {
+		t.Fatal(a.mode, a.input)
+	}
+	press(a, tcell.KeyEscape, "", 0)
 	click(5, 25, tcell.ButtonSecondary) // below the files: the project itself
 	if len(a.menu.items) != 3 {
 		t.Fatal("the project folder must not be deletable")

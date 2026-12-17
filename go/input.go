@@ -15,7 +15,7 @@ var keyNames = map[tcell.Key]string{
 	tcell.KeyHome: "home", tcell.KeyEnd: "end", tcell.KeyPgUp: "pgup", tcell.KeyPgDn: "pgdn",
 	tcell.KeyEnter: "enter", tcell.KeyEscape: "esc", tcell.KeyTab: "tab", tcell.KeyBacktab: "shift+tab",
 	tcell.KeyBackspace: "backspace", tcell.KeyBackspace2: "backspace", tcell.KeyDelete: "delete", tcell.KeyInsert: "insert",
-	tcell.KeyF1: "f1", tcell.KeyF2: "f2", tcell.KeyF3: "f3", tcell.KeyF8: "f8", tcell.KeyF9: "f9", tcell.KeyF12: "f12",
+	tcell.KeyF1: "f1", tcell.KeyF2: "f2", tcell.KeyF3: "f3", tcell.KeyF4: "f4", tcell.KeyF8: "f8", tcell.KeyF9: "f9", tcell.KeyF12: "f12",
 }
 
 // keyName spells an event like "ctrl+shift+left", and returns the text it
@@ -91,18 +91,22 @@ var globalKeys = map[string]func(*App){
 			a.treeFocus = false
 		}
 	},
-	"alt+f":       (*App).formatKey,
-	"alt+shift+f": (*App).formatKey,
-	"ctrl+ ":      func(a *App) { a.askComplete() },
-	"ctrl+k":      (*App).hover,
-	"f12":         (*App).definition,
-	"shift+f12":   (*App).references,
-	"alt+,":       (*App).jumpBack,
-	"f8":          func(a *App) { a.nextProblem(1) },
-	"shift+f8":    func(a *App) { a.nextProblem(-1) },
-	"alt+a":       (*App).codeActions,
-	"alt+r":       (*App).startRename,
-	"alt+l":       (*App).pickLanguage,
+	"alt+f":        (*App).formatKey,
+	"alt+shift+f":  (*App).formatKey,
+	"ctrl+ ":       func(a *App) { a.askComplete() },
+	"ctrl+k":       (*App).hover,
+	"f12":          (*App).definition,
+	"shift+f12":    (*App).references,
+	"alt+,":        (*App).jumpBack,
+	"f8":           func(a *App) { a.nextProblem(1) },
+	"shift+f8":     func(a *App) { a.nextProblem(-1) },
+	"alt+a":        (*App).codeActions,
+	"alt+r":        (*App).startRename,
+	"alt+l":        (*App).pickLanguage,
+	"alt+s":        (*App).openSearch,
+	"ctrl+shift+f": (*App).openSearch,
+	"f4":           func(a *App) { a.nextHit(1) },
+	"shift+f4":     func(a *App) { a.nextHit(-1) },
 }
 
 var editorKeys = map[string]func(*App, *View){
@@ -224,6 +228,9 @@ func (a *App) finishPaste() {
 	switch {
 	case s == "":
 	case a.mode.isText():
+		if a.mode == modeSearch && a.search.marked {
+			a.input, a.search.marked = "", false
+		}
 		a.inputAdd(s)
 	case a.mode != modeNone || a.treeFocus:
 	case a.curTerm() != nil:
@@ -334,6 +341,9 @@ func (a *App) inputChanged() {
 	switch a.mode {
 	case modeOpen, modePick:
 		a.filterFiles()
+	case modeSearch:
+		a.search.keep = nil
+		a.startSearch()
 	case modeFind:
 		if a.input != "" {
 			a.findFrom(a.findOrigin, false)
@@ -403,6 +413,8 @@ func (a *App) promptKey(name, text string) {
 				a.say("Reloaded %s (undo to get your version back)", v.Name())
 			}
 		}
+	case modeSearch:
+		a.searchKey(name, text)
 	default:
 		a.textKey(name, text)
 	}
@@ -423,6 +435,10 @@ func (a *App) textKey(name, text string) {
 		a.inputChanged()
 	case "ctrl+v":
 		a.inputAdd(a.clip)
+	case "ctrl+f", "alt+s", "ctrl+shift+f":
+		if a.mode == modeFind { // from this file to all of them
+			a.openSearch()
+		}
 	case "up", "shift+f3", "shift+enter":
 		if a.mode == modeFind {
 			a.findNext(true)
@@ -568,6 +584,8 @@ func (a *App) mouse(ev *tcell.EventMouse) {
 		} else {
 			a.setMode(modeNone)
 		}
+	} else if a.mode == modeSearch && (kind == mousePress || kind == mouseWheel) {
+		a.searchMouse(kind, btn, x, y)
 	} else if a.mode == modeNone {
 		switch kind {
 		case mouseWheel:
@@ -662,7 +680,12 @@ func (a *App) mousePress(btn tcell.ButtonMask, mod tcell.ModMask, x, y int) {
 			a.openMenu(x+1, y)
 			return
 		}
-		if !left || x < 1 || y < 3 || y >= 3+a.treeRows() || i >= len(a.tree.Nodes) {
+		if !left {
+			return
+		}
+		if x < 1 || y < 3 || y >= 3+a.treeRows() || i >= len(a.tree.Nodes) {
+			a.treeFocus = true // beside the files: the keys now act on the selected one
+			a.treeShowSel()
 			return
 		}
 		a.treeFocus, a.treeSel = true, i

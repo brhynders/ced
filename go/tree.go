@@ -116,13 +116,15 @@ func (t *Tree) Reveal(path string) int {
 	return -1
 }
 
+const maxListed = 50000
+
 // listFiles returns every file under root, relative to it.
 func listFiles(root string) (out []string) {
 	_ = filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return nil
-		case len(out) >= 50000:
+		case len(out) >= maxListed:
 			return filepath.SkipAll
 		case e.IsDir() && slices.Contains([]string{".git", "node_modules", "__pycache__"}, e.Name()):
 			return filepath.SkipDir

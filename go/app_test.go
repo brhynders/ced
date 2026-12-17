@@ -285,6 +285,9 @@ func check(a *App) error {
 	if !slices.Contains(leaves, a.focus) || a.lastEdit != nil && !slices.Contains(leaves, a.lastEdit) {
 		return fmt.Errorf("focus is not in the pane tree")
 	}
+	if s := &a.search; s.sel < 0 || len(s.hits) > 0 && s.sel >= len(s.hits) {
+		return fmt.Errorf("search result %d of %d", s.sel, len(s.hits))
+	}
 	for _, p := range leaves {
 		if len(p.tabs) > 0 && (p.active < 0 || p.active >= len(p.tabs)) {
 			return fmt.Errorf("active tab %d of %d", p.active, len(p.tabs))
@@ -316,7 +319,7 @@ func TestRandomInput(t *testing.T) {
 	}
 	keys := []tcell.Key{
 		tcell.KeyUp, tcell.KeyDown, tcell.KeyLeft, tcell.KeyRight, tcell.KeyHome, tcell.KeyEnd, tcell.KeyPgUp, tcell.KeyPgDn,
-		tcell.KeyEnter, tcell.KeyEscape, tcell.KeyTab, tcell.KeyBacktab, tcell.KeyBackspace, tcell.KeyDelete, tcell.KeyF1, tcell.KeyF2, tcell.KeyF3, tcell.KeyF8, tcell.KeyF9, tcell.KeyF12,
+		tcell.KeyEnter, tcell.KeyEscape, tcell.KeyTab, tcell.KeyBacktab, tcell.KeyBackspace, tcell.KeyDelete, tcell.KeyF1, tcell.KeyF2, tcell.KeyF3, tcell.KeyF4, tcell.KeyF8, tcell.KeyF9, tcell.KeyF12,
 	}
 	mods := []tcell.ModMask{0, 0, 0, tcell.ModShift, tcell.ModCtrl, tcell.ModAlt, tcell.ModCtrl | tcell.ModShift}
 	const ctrls = "abcefghijklmnopqrstuvwxyz\\]/_  " // no Ctrl+D, which ends cat too often

@@ -30,6 +30,7 @@ const (
 	modeNewFolder
 	modeRenameFile
 	modeNewLanguage
+	modeSearch
 	// Questions:
 	modeClose
 	modeQuit
@@ -42,7 +43,7 @@ const (
 	modeHelp
 )
 
-func (m Mode) isText() bool { return m >= modeFind && m <= modeNewLanguage }
+func (m Mode) isText() bool { return m >= modeFind && m <= modeSearch }
 
 type grabKind int
 
@@ -85,6 +86,7 @@ type App struct {
 	sig, pop   *popup
 	jumps      []place
 	menu       *menu
+	search     Search
 	target     string // the file that a sidebar command is about
 	trashErr   error
 	langStamp  string

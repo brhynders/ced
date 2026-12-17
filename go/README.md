@@ -90,9 +90,20 @@ Pasted code moves to the indentation of its new place and takes over the file's
 tabs or spaces. `"formatOnPaste": true` also lets the language server format the
 pasted lines. One Ctrl+Z brings back the raw paste, a second one removes it.
 
+## Searching the project
+
+Alt+S (or Ctrl+F twice) searches every file as you type, unsaved edits included.
+Enter or a click opens a result; F4 and Shift+F4 then step through the others,
+and Alt+, goes back. Alt+C matches case, Alt+W whole words, Alt+R uses regular
+expressions (Go syntax, one line at a time). Without Alt+C, a lowercase search
+ignores case. In a Git repository ignored files are skipped, elsewhere only
+`node_modules` and `__pycache__`. Binary files, links and files over 16 MB are
+skipped too, and the list stops at 5000 lines.
+
 ## Files and terminals
 
-Right click in the sidebar (or press M) to create, rename or delete. Keys there:
+Right click in the sidebar (or press M) to create, rename or delete. Click
+anywhere in it, also below the files, or press Ctrl+E to use its keys:
 N new file, F new folder, E rename, Delete. Names may contain folders, as in
 `sub/dir/file.go`. Open tabs follow a rename. Deleting moves to the desktop's
 trash (`~/.local/share/Trash`); where that is impossible, ced asks again before
@@ -129,6 +140,7 @@ running.
     userlang.go    language folders           languages/     built-in rules, schema
     lang.go        rules and grammars          app.go       commands, panes, files
     highlight.go   incremental TextMate        draw.go      everything on screen
+    search.go      project search
     files.go       sidebar menu, trash         paste.go       indentation of pasted code
     lsp.go         language server client      assist.go    completion, rename...
     theme.go       colors                      input.go     keys and mouse
