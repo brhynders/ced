@@ -146,6 +146,7 @@ type capabilities struct {
 	}
 	HoverProvider, DefinitionProvider, ReferencesProvider, RenameProvider capability
 	CodeActionProvider, DocumentFormattingProvider                        capability
+	DocumentRangeFormattingProvider                                       capability
 }
 
 const clientCapabilities = `{
@@ -158,7 +159,7 @@ const clientCapabilities = `{
  "completion": {"contextSupport": true, "insertTextMode": 2, "completionItem": {"snippetSupport": true, "documentationFormat": ["plaintext", "markdown"], "resolveSupport": {"properties": ["additionalTextEdits"]}}},
  "hover": {"contentFormat": ["markdown", "plaintext"]},
  "signatureHelp": {"signatureInformation": {"parameterInformation": {"labelOffsetSupport": true}, "activeParameterSupport": true}},
- "definition": {"linkSupport": true}, "references": {}, "rename": {}, "formatting": {},
+ "definition": {"linkSupport": true}, "references": {}, "rename": {}, "formatting": {}, "rangeFormatting": {},
  "codeAction": {"codeActionLiteralSupport": {"codeActionKind": {"valueSet": ["", "quickfix", "refactor", "source"]}}, "dataSupport": true, "resolveSupport": {"properties": ["edit"]}}
 }}`
 

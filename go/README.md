@@ -51,6 +51,24 @@ Alt+F pipes the file through the first formatter that is installed: prettier
 Markdown, and goimports/gofmt, clang-format, ruff/black, rustfmt, shfmt, zig,
 terraform. Without one, the language server formats. The result is one undo step.
 
+With `"formatOnSave": true` this also happens on every save, including the ones
+when closing a tab or quitting. If formatting fails, the file is saved as it is.
+
+Pasted code moves to the indentation of its new place and takes over the file's
+tabs or spaces. `"formatOnPaste": true` also lets the language server format the
+pasted lines. One Ctrl+Z brings back the raw paste, a second one removes it.
+
+## Files and terminals
+
+Right click in the sidebar (or press M) to create, rename or delete. Keys there:
+N new file, F new folder, E rename, Delete. Names may contain folders, as in
+`sub/dir/file.go`. Open tabs follow a rename. Deleting moves to the desktop's
+trash (`~/.local/share/Trash`); where that is impossible, ced asks again before
+deleting for good.
+
+Ctrl+T hides and shows the panes that hold only terminals. Their programs keep
+running.
+
 ## Settings
 
 `~/.config/ced/settings.json`, comments allowed:
@@ -59,6 +77,8 @@ terraform. Without one, the language server formats. The result is one undo step
       "tabSize": 4,            // when a file doesn't show its own style
       "autoClose": true,
       "formatOnSave": false,   // runs the project's own prettier if it has one
+      "reindentOnPaste": true,
+      "formatOnPaste": false,
       "theme": "my-theme.json", // a VS Code color theme, relative to ~/.config/ced
       "lsp": true,
       "servers": {             // change a built-in server, or add one
@@ -76,6 +96,7 @@ terraform. Without one, the language server formats. The result is one undo step
     view.go        cursor, typing rules        terminal.go  shells (xterm-go)
     lang.go        rules and grammars          app.go       commands, panes, files
     highlight.go   incremental TextMate        draw.go      everything on screen
+    files.go       sidebar menu, trash         paste.go       indentation of pasted code
     lsp.go         language server client      assist.go    completion, rename...
     theme.go       colors                      input.go     keys and mouse
     fold/          folding                     format.go    external formatters

@@ -26,16 +26,22 @@ const (
 	modeOpen
 	modeRename
 	modePick
+	modeNewFile
+	modeNewFolder
+	modeRenameFile
 	// Questions:
 	modeClose
 	modeQuit
 	modeOverwrite
 	modeKill
 	modeQuitBusy
+	modeDelete
+	modeDeleteForever
+	modeMenu
 	modeHelp
 )
 
-func (m Mode) isText() bool { return m >= modeFind && m <= modePick }
+func (m Mode) isText() bool { return m >= modeFind && m <= modeRenameFile }
 
 type grabKind int
 
@@ -77,6 +83,9 @@ type App struct {
 	comp       *completion
 	sig, pop   *popup
 	jumps      []place
+	menu       *menu
+	target     string // the file that a sidebar command is about
+	trashErr   error
 	picked     func(int)
 	curX, curY int // where the text cursor is on screen; curY is -1 if it isn't
 
@@ -128,7 +137,7 @@ func (a *App) say(format string, args ...any) { a.msg = fmt.Sprintf(format, args
 func (a *App) rel(p string) string { return strings.TrimPrefix(p, strings.TrimSuffix(a.root, "/")+"/") }
 
 func (a *App) eachView(f func(p *Pane, i int, v *View) bool) {
-	for _, p := range a.panes.leaves() {
+	for _, p := range a.panes.allLeaves() {
 		for i, v := range p.tabs {
 			if !f(p, i, v) {
 				return
@@ -154,7 +163,12 @@ func (a *App) curTerm() *Terminal {
 
 // --- Panes and tabs ---------------------------------------------------------
 
-func (a *App) setMode(m Mode) { a.mode, a.input = m, "" }
+func (a *App) setMode(m Mode) {
+	if a.mode == modeMenu && m != modeMenu {
+		a.c.scr.EnableMouse(plainMouse)
+	}
+	a.mode, a.input = m, ""
+}
 
 func (a *App) dropGrab() { a.grab, a.grabPane, a.dragging, a.grabPath = grabNone, nil, false, "" }
 
@@ -181,14 +195,15 @@ func (a *App) activate(p *Pane, i int) {
 func (a *App) focusPane(p *Pane) { a.activate(p, p.active) }
 
 func (a *App) removePane(p *Pane) {
-	if p == a.panes {
-		return
+	if p == a.panes || !p.hidden && len(a.panes.leaves()) == 1 {
+		return // something has to stay on screen
 	}
 	a.dropGrab()
 	if a.lastEdit == p {
 		a.lastEdit = nil
 	}
 	heir := p.remove(&a.panes)
+	a.relayout()
 	if a.focus == p {
 		a.focusPane(heir)
 	}
@@ -281,7 +296,7 @@ func (a *App) termPane() (found *Pane) {
 		}
 	}
 	a.eachView(func(p *Pane, i int, v *View) bool {
-		if v.Term != nil {
+		if v.Term != nil && !p.hidden {
 			p.active, found = i, p
 		}
 		return found == nil
@@ -289,10 +304,64 @@ func (a *App) termPane() (found *Pane) {
 	return found
 }
 
+// showTerms brings hidden terminal panes back where they were.
+func (a *App) showTerms() (first *Pane) {
+	for _, p := range a.panes.allLeaves() {
+		if p.hidden {
+			p.hidden = false
+			if first == nil {
+				first = p
+			}
+		}
+	}
+	a.relayout()
+	return first
+}
+
+// hideTerms puts away the panes that hold only terminals; their programs keep
+// running. It reports whether there were any.
+func (a *App) hideTerms() bool {
+	var put []*Pane
+	leaves := a.panes.leaves()
+	for _, p := range leaves {
+		if len(p.tabs) > 0 && !slices.ContainsFunc(p.tabs, func(v *View) bool { return v.Term == nil }) {
+			put = append(put, p)
+		}
+	}
+	if len(put) == 0 {
+		return false
+	}
+	a.dropGrab()
+	if len(put) == len(leaves) { // leave an empty pane to look at
+		old := a.panes
+		fresh := &Pane{}
+		a.panes = &Pane{stacked: true, ratio: 0.65, kid: [2]*Pane{fresh, old}}
+		fresh.parent, old.parent = a.panes, a.panes
+	}
+	for _, p := range put {
+		p.hidden = true
+	}
+	a.relayout()
+	if a.lastEdit != nil && a.lastEdit.hidden {
+		a.lastEdit = nil
+	}
+	if a.focus.hidden {
+		if a.lastEdit != nil {
+			a.focusPane(a.lastEdit)
+		} else {
+			a.focusPane(a.panes.leaves()[0])
+		}
+	}
+	return true
+}
+
 func (a *App) newTerm() {
-	p := a.focus
-	if a.curTerm() == nil {
-		p = a.termPane()
+	p := a.showTerms()
+	if p == nil {
+		p = a.focus
+		if a.curTerm() == nil {
+			p = a.termPane()
+		}
 	}
 	if p != nil {
 		a.addTerm(p)
@@ -310,7 +379,11 @@ func (a *App) newTerm() {
 }
 
 func (a *App) toggleTerm() {
-	if a.curTerm() != nil {
+	if p := a.showTerms(); p != nil {
+		a.focusPane(p)
+	} else if a.hideTerms() {
+		return
+	} else if a.curTerm() != nil { // terminals that share a pane with files can't hide
 		a.focusPane(a.editPane())
 	} else if p := a.termPane(); p != nil {
 		a.focusPane(p)
@@ -499,7 +572,7 @@ func (a *App) save(force bool) bool {
 		a.setMode(modeOverwrite)
 		return false
 	}
-	old := d.Path
+	old, named := d.Path, a.pendingPath != ""
 	if a.pendingPath != "" {
 		d.setPath(a.pendingPath)
 		a.pendingPath = ""
@@ -522,6 +595,8 @@ func (a *App) save(force bool) bool {
 	if a.closeAfterSave {
 		a.closeAfterSave = false
 		a.closeTab(a.focus, a.focus.active)
+	} else if named && settings.FormatOnSave {
+		a.saveKey() // now that the name tells the language
 	}
 	return true
 }
@@ -542,19 +617,68 @@ func (a *App) saveAs(name string) {
 }
 
 // saveKey is Ctrl+S: it formats first when the user's settings ask for that.
-func (a *App) saveKey() {
+func (a *App) saveKey() { a.saveFormatted(false, func(bool) {}) }
+
+// saveFormatted saves the active document, formatting it first when the
+// settings ask for that. after learns whether it was saved.
+func (a *App) saveFormatted(closing bool, after func(bool)) {
 	v := a.cur()
-	if v != nil && settings.FormatOnSave && v.Doc.Path != "" {
-		if argv, err := formatterFor(v.Doc.Lang.ID, v.Doc.Path); err == nil {
-			a.format(v.Doc, argv, func(ferr error) {
-				if c := a.cur(); a.mode == modeNone && c != nil && c.Doc == v.Doc && a.save(false) && ferr != nil {
-					a.say("Saved without formatting: %v", ferr)
-				}
-			})
+	if v == nil {
+		return
+	}
+	d := v.Doc
+	finish := func(ferr error) {
+		switch {
+		case len(d.views) == 0: // closed meanwhile
+		case a.mode == modeNone && a.cur() == v:
+			a.closeAfterSave = closing
+			ok := a.save(false)
+			if ok && ferr != nil {
+				a.say("Saved without formatting: %v", ferr)
+			}
+			after(ok)
+		case d.changedOnDisk():
+			a.say("%s was not saved: it changed on disk", d.Name())
+		default: // the user went on to something else
+			if err := d.Save(); err != nil {
+				a.say("Save failed: %v", err)
+				return
+			}
+			a.didSave(d)
+			a.say("Saved %s", a.rel(d.Path))
+		}
+	}
+	if settings.FormatOnSave && d.Path != "" {
+		if argv, err := formatterFor(d.Lang.ID, d.Path); err == nil {
+			a.format(d, argv, finish)
+			return
+		}
+		if a.lspFormat(v, func(_ string, err error) { finish(err) }) {
 			return
 		}
 	}
-	a.save(false)
+	finish(nil)
+}
+
+// saveAll saves what is unsaved, one file after the other, and then quits.
+func (a *App) saveAll() {
+	found := false
+	a.eachView(func(p *Pane, i int, v *View) bool {
+		if v.Doc != nil && v.Doc.Buf.Dirty() {
+			found = true
+			a.activate(p, i)
+		}
+		return !found
+	})
+	if !found {
+		a.requestQuit()
+		return
+	}
+	a.saveFormatted(false, func(ok bool) {
+		if ok { // otherwise it needs attention; the user can quit again
+			a.saveAll()
+		}
+	})
 }
 
 func (a *App) formatKey() {
@@ -569,7 +693,13 @@ func (a *App) formatKey() {
 	}
 	argv, err := formatterFor(d.Lang.ID, file)
 	if err != nil {
-		if !a.lspFormat(v) {
+		if !a.lspFormat(v, func(name string, err error) {
+			if err != nil {
+				a.say("Can't format: %v", err)
+			} else {
+				a.say("Formatted with %s", name)
+			}
+		}) {
 			a.say("Can't format: %v", err)
 		}
 		return

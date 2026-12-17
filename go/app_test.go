@@ -27,11 +27,12 @@ func (s *fakeScreen) Fill(r rune, st tcell.Style) {
 	s.FillArea(0, 0, s.w, s.h, r, st)
 }
 
-func (s *fakeScreen) Size() (int, int)    { return s.w, s.h }
-func (s *fakeScreen) Show()               {}
-func (s *fakeScreen) HideCursor()         {}
-func (s *fakeScreen) ShowCursor(int, int) {}
-func (s *fakeScreen) SetClipboard([]byte) {}
+func (s *fakeScreen) Size() (int, int)                { return s.w, s.h }
+func (s *fakeScreen) Show()                           {}
+func (s *fakeScreen) EnableMouse(...tcell.MouseFlags) {}
+func (s *fakeScreen) HideCursor()                     {}
+func (s *fakeScreen) ShowCursor(int, int)             {}
+func (s *fakeScreen) SetClipboard([]byte)             {}
 func (s *fakeScreen) set(x, y int, t string, st tcell.Style) {
 	s.bare = s.bare || st.GetBackground() == tcell.ColorDefault
 	if x < 0 || y < 0 || x >= s.w || y >= s.h {
@@ -75,7 +76,8 @@ func (s *fakeScreen) text() string {
 func testApp(t testing.TB, w, h int) (*App, *fakeScreen, string) {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("SHELL", "/bin/cat") // echoes, so random typing runs nothing
+	t.Setenv("XDG_DATA_HOME", t.TempDir()) // the trash
+	t.Setenv("SHELL", "/bin/cat")          // echoes, so random typing runs nothing
 	off := false
 	settings = Settings{TabSize: 4, LSP: &off}
 	dir := absPath("/", t.TempDir())
@@ -273,6 +275,11 @@ func TestFormat(t *testing.T) {
 
 func check(a *App) error {
 	leaves := a.panes.leaves()
+	for _, p := range a.panes.allLeaves() {
+		if p.hidden && slices.ContainsFunc(p.tabs, func(v *View) bool { return v.Term == nil }) || p.hidden && len(p.tabs) == 0 {
+			return fmt.Errorf("hidden pane without terminals")
+		}
+	}
 	if !slices.Contains(leaves, a.focus) || a.lastEdit != nil && !slices.Contains(leaves, a.lastEdit) {
 		return fmt.Errorf("focus is not in the pane tree")
 	}
@@ -311,7 +318,7 @@ func TestRandomInput(t *testing.T) {
 	}
 	mods := []tcell.ModMask{0, 0, 0, tcell.ModShift, tcell.ModCtrl, tcell.ModAlt, tcell.ModCtrl | tcell.ModShift}
 	const ctrls = "abcefghijklmnopqrstuvwxyz\\]/_  " // no Ctrl+D, which ends cat too often
-	chars := []rune("ab {}()[]\"'<>;:*#=日é👍\u0301sdokrq")
+	chars := []rune("ab {}()[]\"'<>;:*#=日é👍\u0301sdokrqynefm")
 	for round := range rounds {
 		seed := time.Now().UnixNano() + int64(round)
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
@@ -335,7 +342,7 @@ func TestRandomInput(t *testing.T) {
 				case n < 75:
 					ctrl(a, string(ctrls[r.Intn(len(ctrls))]))
 				case n < 96:
-					btn := []tcell.ButtonMask{tcell.ButtonPrimary, tcell.ButtonPrimary, tcell.ButtonPrimary, tcell.ButtonNone, tcell.ButtonNone, tcell.ButtonMiddle, tcell.WheelUp, tcell.WheelDown}[r.Intn(8)]
+					btn := []tcell.ButtonMask{tcell.ButtonPrimary, tcell.ButtonPrimary, tcell.ButtonPrimary, tcell.ButtonNone, tcell.ButtonNone, tcell.ButtonMiddle, tcell.WheelUp, tcell.WheelDown, tcell.ButtonSecondary}[r.Intn(9)]
 					a.handle(tcell.NewEventMouse(r.Intn(scr.w), r.Intn(scr.h), btn, 0))
 				case n < 97:
 					scr.w, scr.h = 5+r.Intn(130), 3+r.Intn(40)
@@ -369,6 +376,7 @@ func TestRandomInput(t *testing.T) {
 			}
 			a.setMode(modeNone)
 			a.openPath(filepath.Join(dir, "a.c"))
+			a.syncDocs(true)
 			checkServerText(t, a)
 		})
 	}

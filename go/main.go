@@ -64,7 +64,7 @@ func run(args []string) error {
 		return err
 	}
 	defer scr.Fini() // also restores the terminal after a panic
-	scr.EnableMouse(tcell.MouseButtonEvents | tcell.MouseDragEvents)
+	scr.EnableMouse(plainMouse)
 	scr.EnablePaste()
 
 	a := newApp(scr, theme, root)

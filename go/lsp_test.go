@@ -49,6 +49,7 @@ func fakeServer() {
 				}
 				Position lspPos
 				NewName  string
+				Range    lspRange
 			}
 		}
 		if err := json.Unmarshal(b, &m); err != nil {
@@ -79,6 +80,7 @@ func fakeServer() {
 			reply(map[string]any{"capabilities": map[string]any{
 				"textDocumentSync": map[string]any{"change": 2, "openClose": true}, "completionProvider": trigger, "signatureHelpProvider": sig,
 				"hoverProvider": true, "definitionProvider": map[string]any{}, "referencesProvider": true, "renameProvider": true, "codeActionProvider": true,
+				"documentFormattingProvider": true, "documentRangeFormattingProvider": true,
 			}})
 		case "textDocument/didOpen":
 			docs[uri] = strings.Split(m.Params.TextDocument.Text, "\n")
@@ -122,6 +124,21 @@ func fakeServer() {
 			reply([]any{map[string]any{"title": "Delete first line", "edit": map[string]any{"documentChanges": []any{map[string]any{
 				"textDocument": map[string]any{"uri": uri, "version": nil}, "edits": []textEdit{{Range: lspRange{lspPos{0, 0}, lspPos{1, 0}}}}}}}},
 				map[string]any{"title": "Evil", "edit": map[string]any{"changes": map[string]any{"file:///etc/hostname": []textEdit{{NewText: "x"}}}}}})
+		case "textDocument/formatting", "textDocument/rangeFormatting": // x;;  ->  x;
+			if os.Getenv("CED_FAKE_LSP") == "stuck" {
+				continue
+			}
+			edits := []textEdit{}
+			for l, s := range docs[uri] {
+				if i := strings.Index(s, ";;"); i >= 0 && (m.Params.Range.End.Line == 0 || l >= m.Params.Range.Start.Line && l <= m.Params.Range.End.Line) {
+					edits = append(edits, textEdit{Range: lspRange{lspPos{l, utf16Len(s[:i])}, lspPos{l, utf16Len(s[:i]) + 1}}})
+				}
+			}
+			if n := len(docs[uri]); n > 1 && docs[uri][n-1] == "" && m.Method == "textDocument/formatting" { // like vscode-css
+				last := lspPos{n - 2, utf16Len(docs[uri][n-2])}
+				edits = append(edits, textEdit{Range: lspRange{last, lspPos{n - 1, 0}}})
+			}
+			reply(edits)
 		case "exit":
 			return
 		default:

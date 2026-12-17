@@ -396,9 +396,11 @@ var help = []string{
 	"Ctrl+E  focus files    Ctrl+PgUp/PgDn  switch tab",
 	"Shift+arrows  select   Ctrl+arrows  by word   F1  this help",
 	"",
-	"Ctrl+T  terminal / back to editor             F2  new terminal",
+	"Ctrl+T  show / hide the terminals             F2  new terminal",
 	"Ctrl+\\  split right    Ctrl+]  split down     Ctrl+O  next pane",
 	"Alt+arrows  move between panes",
+	"In the sidebar: right click or M for a menu, N new file, F new folder,",
+	"E rename, Delete moves to the trash.",
 	"Drag tabs or files onto a pane or its edges; drag borders to resize.",
 	"In terminals only Ctrl+T, Ctrl+Q, F2, Alt+arrows, Ctrl+PgUp/PgDn and",
 	"Shift+PgUp/PgDn (history) are ced's; close one with exit or its x.",
@@ -446,6 +448,16 @@ func (a *App) drawStatus() {
 		label = "Rename to:"
 	case modePick:
 		label = "Choose:"
+	case modeNewFile:
+		label = fmt.Sprintf("New file in %s:", filepath.Base(a.targetDir()))
+	case modeNewFolder:
+		label = fmt.Sprintf("New folder in %s:", filepath.Base(a.targetDir()))
+	case modeRenameFile:
+		label = fmt.Sprintf("Rename %s to:", filepath.Base(a.target))
+	case modeDelete:
+		label = fmt.Sprintf("Move %s to the trash?%s  [y]es  [Esc] cancel", a.rel(a.target), a.unsavedNote())
+	case modeDeleteForever:
+		label = fmt.Sprintf("No trash for %s (%v).  [d]elete permanently  [Esc] cancel", a.rel(a.target), a.trashErr)
 	case modeSaveAs:
 		label = "Save as:"
 	case modeClose:
@@ -502,7 +514,7 @@ func (a *App) drawStatus() {
 			left = a.rel(d.Path)
 		}
 	} else if a.curTerm() != nil {
-		left = "Ctrl+T editor   Alt+arrows move"
+		left = "Ctrl+T hide   Alt+arrows move"
 	}
 	if v != nil {
 		for _, g := range v.Doc.allDiags() {
@@ -748,6 +760,8 @@ func (a *App) draw() {
 	switch a.mode {
 	case modeOpen, modePick:
 		a.drawQuickOpen()
+	case modeMenu:
+		a.drawMenu()
 	case modeHelp:
 		bw, bh := min(76, w-2), min(len(help)+2, h-2)
 		x, y := (w-bw)/2, (h-bh)/2

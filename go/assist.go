@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/clipperhouse/displaywidth"
@@ -963,15 +964,26 @@ func (c *Client) command(raw json.RawMessage) {
 }
 
 // lspFormat formats with a language server; false if none can.
-func (a *App) lspFormat(v *View) bool {
+func (a *App) lspFormat(v *View, done func(server string, err error)) bool {
 	d := v.Doc
 	for _, c := range d.clients {
 		if !c.ready || !bool(c.caps.DocumentFormattingProvider) {
 			continue
 		}
-		version := d.Buf.Version
+		version, over := d.Buf.Version, false
+		finish := func(err error) {
+			if !over {
+				over = true
+				done(c.server.Name, err)
+			}
+		}
+		// A stuck server must not keep the file from being saved.
+		time.AfterFunc(4*time.Second, func() { a.post <- func() { finish(errors.New(c.server.Name + " did not answer")) } })
 		opts := map[string]any{"options": map[string]any{"tabSize": d.TabSize, "insertSpaces": !d.Tabs}}
 		return a.ask(c, d, v.Pos, "textDocument/formatting", opts, func(res json.RawMessage, err error) {
+			if over {
+				return
+			}
 			var edits []textEdit
 			if err == nil {
 				err = json.Unmarshal(res, &edits)
@@ -982,14 +994,14 @@ func (a *App) lspFormat(v *View) bool {
 			if err == nil {
 				tmp := &Doc{Buf: NewBuffer(d.Buf.String())}
 				if err = tmp.applyEdits(edits); err == nil {
-					d.applyFormatted(tmp.Buf.String())
+					text := tmp.Buf.String()
+					if strings.HasSuffix(d.Buf.String(), "\n") && !strings.HasSuffix(text, "\n") {
+						text += "\n" // some servers drop the last line break
+					}
+					d.applyFormatted(text)
 				}
 			}
-			if err != nil {
-				a.say("Can't format: %v", err)
-			} else {
-				a.say("Formatted with %s", c.server.Name)
-			}
+			finish(err)
 		})
 	}
 	return false

@@ -110,6 +110,7 @@ type Language struct {
 	AutoCloseBefore  *string
 	SurroundingPairs []AutoPair
 	Folding          struct {
+		OffSide bool // indentation is the syntax
 		Markers struct{ Start, End *Regex }
 	}
 	IndentationRules struct {

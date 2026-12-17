@@ -22,7 +22,8 @@ type Pane struct {
 	ratio          float64
 	x0, y0, x1, y1 int
 	tabs           []*View
-	active, first  int // shown tab; first tab visible in the strip
+	hidden         bool // a leaf of terminals put away with Ctrl+T
+	active, first  int  // shown tab; first tab visible in the strip
 }
 
 func divider(lo, hi int, ratio float64, min int) int {
@@ -43,6 +44,10 @@ func (p *Pane) layout(x0, y0, x1, y1 int) {
 	p.x0, p.y0, p.x1, p.y1 = x0, y0, x1, y1
 	switch {
 	case p.kid[0] == nil:
+	case !p.kid[0].shown(): // the other side gets all the space
+		p.kid[1].layout(x0, y0, x1, y1)
+	case !p.kid[1].shown():
+		p.kid[0].layout(x0, y0, x1, y1)
 	case p.stacked:
 		d := divider(y0, y1, p.ratio, minPaneH)
 		p.kid[0].layout(x0, y0, x1, d)
@@ -64,13 +69,20 @@ func (p *Pane) view() *View {
 func (p *Pane) rows() int { return max(1, p.y1-p.y0-3) }
 func (p *Pane) cols() int { return max(1, p.x1-p.x0-1) }
 
-// leaves lists leaf panes in order.
-func (p *Pane) leaves() []*Pane {
+// allLeaves lists leaf panes in order, hidden ones included.
+func (p *Pane) allLeaves() []*Pane {
 	if p.kid[0] == nil {
 		return []*Pane{p}
 	}
-	return append(p.kid[0].leaves(), p.kid[1].leaves()...)
+	return append(p.kid[0].allLeaves(), p.kid[1].allLeaves()...)
 }
+
+// leaves lists the leaf panes that are on screen.
+func (p *Pane) leaves() []*Pane {
+	return slices.DeleteFunc(p.allLeaves(), func(l *Pane) bool { return l.hidden })
+}
+
+func (p *Pane) shown() bool { return len(p.leaves()) > 0 }
 
 func replacePane(root **Pane, old, new *Pane) {
 	new.parent = old.parent
@@ -97,7 +109,7 @@ func (p *Pane) split(root **Pane, side Side, share float64) *Pane {
 	return fresh
 }
 
-// remove drops an empty leaf and returns a leaf that took over its space.
+// remove drops an empty leaf and returns a visible leaf near it, or nil.
 func (p *Pane) remove(root **Pane) *Pane {
 	s := p.parent
 	if s == nil {
@@ -109,7 +121,12 @@ func (p *Pane) remove(root **Pane) *Pane {
 	}
 	replacePane(root, s, sibling)
 	sibling.layout(s.x0, s.y0, s.x1, s.y1)
-	return sibling.leaves()[0]
+	for _, near := range []*Pane{sibling, *root} {
+		if l := near.leaves(); len(l) > 0 {
+			return l[0]
+		}
+	}
+	return nil
 }
 
 func (p *Pane) at(x, y int) *Pane {
@@ -130,6 +147,11 @@ func (p *Pane) at(x, y int) *Pane {
 func (p *Pane) dividerAt(x, y int) *Pane {
 	if p.kid[0] == nil || x < p.x0 || x > p.x1 || y < p.y0 || y > p.y1 {
 		return nil
+	}
+	if !p.kid[0].shown() {
+		return p.kid[1].dividerAt(x, y)
+	} else if !p.kid[1].shown() {
+		return p.kid[0].dividerAt(x, y)
 	}
 	if p.stacked && y == p.kid[1].y0 || !p.stacked && x == p.kid[1].x0 {
 		return p

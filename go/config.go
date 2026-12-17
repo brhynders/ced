@@ -17,8 +17,12 @@ type Settings struct {
 	TabSize      int
 	AutoClose    *bool // default true
 	FormatOnSave bool
-	LSP          *bool // default true: run language servers found in PATH
-	Servers      map[string]Server
+	// Pasted lines move to the indentation of their new place (default true);
+	// FormatOnPaste also lets a language server format them.
+	ReindentOnPaste *bool
+	FormatOnPaste   bool
+	LSP             *bool // default true: run language servers found in PATH
+	Servers         map[string]Server
 	// Language ID -> command reading the file on stdin and writing the result
 	// to stdout. "{file}" becomes the path. Overrides the built-in choice.
 	Formatters map[string][]string

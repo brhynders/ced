@@ -132,7 +132,7 @@ var editorKeys = map[string]func(*App, *View){
 	"ctrl+x":       func(a *App, v *View) { a.copy(v, true) },
 	"ctrl+v": func(a *App, v *View) {
 		if a.clip != "" {
-			v.Paste(a.clip)
+			a.pasteText(v, a.clip)
 		}
 	},
 	"ctrl+a": func(_ *App, v *View) { v.Anchor, v.Pos = Pos{}, v.Doc.Buf.End() },
@@ -228,7 +228,7 @@ func (a *App) finishPaste() {
 	case a.curTerm() != nil:
 		a.curTerm().Paste(s)
 	case a.cur() != nil:
-		a.cur().Paste(s)
+		a.pasteText(a.cur(), s)
 	}
 }
 
@@ -352,11 +352,25 @@ func (a *App) promptKey(name, text string) {
 	switch a.mode {
 	case modeHelp:
 		a.setMode(modeNone)
+	case modeMenu:
+		if !a.menuKey(name) {
+			a.setMode(modeNone)
+			a.treeKey(name, text) // the keys shown in the menu work in it too
+		}
+	case modeDelete:
+		if answer == "y" {
+			a.setMode(modeNone)
+			a.deleteFile(false)
+		}
+	case modeDeleteForever:
+		if answer == "d" {
+			a.setMode(modeNone)
+			a.deleteFile(true)
+		}
 	case modeClose:
 		if answer == "s" {
 			a.setMode(modeNone)
-			a.closeAfterSave = true
-			a.save(false)
+			a.saveFormatted(true, func(bool) {})
 		} else if answer == "d" {
 			a.setMode(modeNone)
 			a.closeTab(a.focus, a.focus.active)
@@ -366,17 +380,7 @@ func (a *App) promptKey(name, text string) {
 			a.quit = true
 		} else if answer == "s" {
 			a.setMode(modeNone)
-			ok := true
-			a.eachView(func(p *Pane, i int, v *View) bool {
-				if v.Doc != nil && v.Doc.Buf.Dirty() {
-					a.activate(p, i)
-					ok = a.save(false) // otherwise it needs attention; the user can quit again
-				}
-				return ok
-			})
-			if ok {
-				a.requestQuit()
-			}
+			a.saveAll()
 		}
 	case modeKill:
 		if answer == "k" {
@@ -450,6 +454,13 @@ func (a *App) textKey(name, text string) {
 		case modeRename:
 			a.setMode(modeNone)
 			a.rename(s)
+		case modeNewFile, modeNewFolder:
+			folder := a.mode == modeNewFolder
+			a.setMode(modeNone)
+			a.create(s, folder)
+		case modeRenameFile:
+			a.setMode(modeNone)
+			a.renameFile(s)
 		case modeGoto:
 			a.setMode(modeNone)
 			if n, err := strconv.Atoi(strings.TrimSpace(s)); err == nil {
@@ -497,12 +508,21 @@ func (a *App) treeKey(name, text string) {
 		}
 	case "esc":
 		a.treeFocus = false
+	case "delete":
+		a.target = n.Path
+		a.askDelete()
 	}
-	if text == " " {
+	switch text {
+	case " ":
 		a.treeActivate()
-	} else if text == "r" {
+	case "r":
 		a.refreshTree()
 		a.say("Refreshed")
+	case "n", "f", "e":
+		a.target = n.Path
+		a.askName(map[string]Mode{"n": modeNewFile, "f": modeNewFolder, "e": modeRenameFile}[text])
+	case "m":
+		a.openMenu(min(4+2*n.Depth, a.edge()), 4+a.treeSel-a.treeTop)
 	}
 	a.treeSel = max(0, min(a.treeSel, len(a.tree.Nodes)-1))
 	a.treeShowSel()
@@ -517,6 +537,12 @@ func (a *App) mouse(ev *tcell.EventMouse) {
 	x, y := ev.Position()
 	btn := ev.Buttons()
 	kind, held := mousePress, btn&buttons
+	if a.mode == modeMenu && btn == 0 && a.button == 0 {
+		if i := a.menu.at(x, y); i >= 0 {
+			a.menu.sel = i
+		}
+		return
+	}
 	switch {
 	case btn&(tcell.WheelUp|tcell.WheelDown) != 0:
 		kind = mouseWheel
@@ -532,6 +558,12 @@ func (a *App) mouse(ev *tcell.EventMouse) {
 	}
 	if a.mode == modeHelp && kind == mousePress {
 		a.setMode(modeNone)
+	} else if a.mode == modeMenu && kind == mousePress {
+		if i := a.menu.at(x, y); i >= 0 {
+			a.menuRun(i)
+		} else {
+			a.setMode(modeNone)
+		}
 	} else if a.mode == modeNone {
 		switch kind {
 		case mouseWheel:
@@ -618,6 +650,14 @@ func (a *App) mousePress(btn tcell.ButtonMask, mod tcell.ModMask, x, y int) {
 	}
 	if x < e {
 		i := a.treeTop + y - 3
+		if btn&tcell.ButtonSecondary != 0 && y >= 3 {
+			a.treeFocus, a.treeSel = true, 0 // below the files, the project folder is meant
+			if i < len(a.tree.Nodes) {
+				a.treeSel = i
+			}
+			a.openMenu(x+1, y)
+			return
+		}
 		if !left || x < 1 || y < 3 || y >= 3+a.treeRows() || i >= len(a.tree.Nodes) {
 			return
 		}
