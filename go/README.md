@@ -1,0 +1,84 @@
+# ced (Go)
+
+A small terminal IDE: tabs, split panes with drag and drop, real terminals,
+TextMate highlighting, folding, rule-driven indentation and formatters. Go port
+of the C version in the parent folder.
+
+    go build -o ced . && ./ced [folder] [file[:line]...]
+
+Press F1 inside for the keys. New compared to the C version: folding (F9,
+Shift+F9, or click the arrows), Alt+F to format, auto-closing brackets, quotes
+and HTML tags, bracket matching, and highlighting of embedded languages.
+
+## Languages
+
+Highlighting uses the 124 grammars in textmate-go. Comments, brackets,
+auto-closing, indentation and fold markers come from VS Code's
+`language-configuration.json` format; 84 are built in
+(`languages/languages.json`). To add or override a language, no code is needed:
+
+    ~/.config/ced/grammars/foo.tmLanguage.json    highlighting, for *.foo or its "fileTypes"
+    ~/.config/ced/languages/foo.json              editing rules, named after the end of the scope (source.foo)
+
+## Language servers and Emmet
+
+Servers found in PATH start by themselves when a matching file opens; the
+status bar names them. Built in: gopls, clangd, rust-analyzer, typescript,
+basedpyright/pyright/pylsp, ruff, html, css, json, emmet, bash, yaml, lua,
+svelte, zls, taplo, terraform, ruby (`builtinServers` in `lsp.go`).
+
+| Key | |
+|---|---|
+| Ctrl+Space | suggestions; Tab or Enter accepts, then Tab walks the snippet |
+| Ctrl+K | type, documentation and problems at the cursor |
+| F12 or Ctrl+click, Alt+, | definition, and back |
+| Shift+F12 | references |
+| F8, Shift+F8 | next, previous problem |
+| Alt+A | quick fixes and refactorings |
+| Alt+R | rename |
+
+Emmet abbreviations (`ul>li*3`, `m10`) expand with Tab. Enter never expands
+them unless you picked one with the arrow keys. Renaming leaves open files
+unsaved, so undo works, and saves the files that aren't open.
+
+Servers read and may build the project they run in, so set `"lsp": false` when
+looking at code you don't trust.
+
+## Formatting
+
+Alt+F pipes the file through the first formatter that is installed: prettier
+(the project's own `node_modules` copy first) for web languages, JSON, YAML and
+Markdown, and goimports/gofmt, clang-format, ruff/black, rustfmt, shfmt, zig,
+terraform. Without one, the language server formats. The result is one undo step.
+
+## Settings
+
+`~/.config/ced/settings.json`, comments allowed:
+
+    {
+      "tabSize": 4,            // when a file doesn't show its own style
+      "autoClose": true,
+      "formatOnSave": false,   // runs the project's own prettier if it has one
+      "theme": "my-theme.json", // a VS Code color theme, relative to ~/.config/ced
+      "lsp": true,
+      "servers": {             // change a built-in server, or add one
+        "gopls": { "settings": { "gopls": { "staticcheck": true } } },
+        "ruff": { "disabled": true },
+        "mine": { "command": ["my-ls", "--stdio"], "languages": ["foo"], "root": ["foo.toml"] }
+      },
+      "formatters": { "lua": ["stylua", "--stdin-filepath", "{file}", "-"] }
+    }
+
+## Code map
+
+    buffer.go      text, edits, undo           pane.go      split tree
+    doc.go         open files, saving          tree.go      file sidebar
+    view.go        cursor, typing rules        terminal.go  shells (xterm-go)
+    lang.go        rules and grammars          app.go       commands, panes, files
+    highlight.go   incremental TextMate        draw.go      everything on screen
+    lsp.go         language server client      assist.go    completion, rename...
+    theme.go       colors                      input.go     keys and mouse
+    fold/          folding                     format.go    external formatters
+
+`go test ./...` includes a run of random keys, mouse events and resizes against
+a fake screen. See THIRD_PARTY.md for code and data taken from other projects.
