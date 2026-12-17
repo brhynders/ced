@@ -88,6 +88,8 @@ func run(args []string) error {
 	}
 	if confErr != nil {
 		a.say("settings.json: %v", confErr)
+	} else if p := userLangs().problems; len(p) > 0 {
+		a.say("%s", firstLine(p[0]))
 	} else if themeErr != nil {
 		a.say("Theme: %v", themeErr)
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	_ "embed"
 	"encoding/json"
 	"os"
@@ -13,12 +14,11 @@ import (
 	"github.com/eugenioenko/regexp2/v2"
 	textmate "github.com/eugenioenko/textmate-go"
 	"github.com/eugenioenko/textmate-go/grammars"
-	"github.com/tidwall/jsonc"
 )
 
 // Editing rules use VS Code's language-configuration.json format. The embedded
-// set comes from VS Code (see languages/gen.py); users add or override them in
-// <config>/languages/<id>.json and add grammars in <config>/grammars/.
+// set comes from VS Code (see languages/gen.py); users add their own in
+// folders (see userlang.go).
 
 //go:embed languages/languages.json
 var languagesJSON []byte
@@ -98,8 +98,15 @@ type EnterRule struct {
 
 type Language struct {
 	ID    string `json:"-"`
+	Base  string `json:"-"` // the built-in language it extends, else the ID
 	Name  string `json:"-"`
 	Scope string `json:"-"`
+
+	// From the user's language.json; unset means the built-in choice.
+	Formatter commandList `json:"-"`
+	Servers   *serverList `json:"-"`
+	TabSize   int         `json:"-"`
+	UseTabs   *bool       `json:"-"`
 
 	Comments struct {
 		LineComment  LineComment
@@ -134,36 +141,76 @@ var languages = map[string]*Language{} // loaded, by ID
 
 const genericConfig = `{"brackets":[["{","}"],["[","]"],["(",")"]],"autoClosingPairs":[["{","}"],["[","]"],["(",")"],["\"","\""]]}`
 
+// catalogID turns a grammar catalog ID into the one VS Code uses.
+func catalogID(id string) string {
+	if v := vscodeID[id]; v != "" {
+		return v
+	}
+	return id
+}
+
+// builtinLanguage finds a language that ced knows without any configuration.
+func builtinLanguage(id string) (name, scope string, ok bool) {
+	for _, i := range grammars.Infos() {
+		if catalogID(i.ID) == id {
+			return i.DisplayName, i.ScopeName, true
+		}
+	}
+	return "", "", false
+}
+
 // languageFor picks the language for a file path, which may be empty.
 func languageFor(path string) *Language {
-	id, name, scope := "plaintext", "Plain Text", ""
-	if info, ok := grammars.InfoForFilename(filepath.Base(path)); ok && path != "" {
-		id, name, scope = info.ID, info.DisplayName, info.ScopeName
+	base := filepath.Base(path)
+	if path == "" {
+		return languageByID("plaintext")
 	}
-	if g := userGrammarFor(path); g != nil {
-		scope = g.ScopeName
-		name = g.Name
-		if name == "" {
-			name = scope
-		}
-		id = strings.ToLower(scope[strings.LastIndexByte(scope, '.')+1:])
+	if strings.HasSuffix(base, ".json") && strings.HasPrefix(path, absPath("/", configPath())+"/") {
+		return languageByID("jsonc") // ced's own files may have comments
 	}
-	if v := vscodeID[id]; v != "" {
-		id = v
+	if d := userLangs().forFile(base); d != nil {
+		return languageByID(d.id)
 	}
+	if info, ok := grammars.InfoForFilename(base); ok {
+		return languageByID(catalogID(info.ID))
+	}
+	return languageByID("plaintext")
+}
+
+func languageByID(id string) *Language {
 	if l := languages[id]; l != nil {
 		return l
 	}
+	user := userLangs().find(id)
+	base := id
+	if user != nil && user.Extends != "" {
+		base = user.Extends
+	}
+	name, scope, ok := builtinLanguage(base)
+	if !ok {
+		name = "Plain Text"
+	}
+	rules := rawLanguages()[base]
+	if rules == nil {
+		rules = []byte(genericConfig)
+	}
 	l := &Language{}
-	raw := rawLanguages()[id]
-	if raw == nil {
-		raw = []byte(genericConfig)
+	if user != nil {
+		merged := map[string]json.RawMessage{}
+		_ = json.Unmarshal(rules, &merged)
+		for k, v := range user.rules {
+			merged[k] = v
+		}
+		rules, _ = json.Marshal(merged)
+		if user.Extends != "" || !ok {
+			name = id
+		}
+		name = cmp.Or(user.Name, name)
+		scope = cmp.Or(user.Grammar, scope)
+		l.Formatter, l.Servers, l.TabSize, l.UseTabs = user.Formatter, user.LSP, user.TabSize, user.UseTabs
 	}
-	_ = json.Unmarshal(raw, l)
-	if user, err := os.ReadFile(configPath("languages", id+".json")); err == nil {
-		_ = json.Unmarshal(jsonc.ToJSON(user), l)
-	}
-	l.ID, l.Name, l.Scope = id, name, scope
+	_ = json.Unmarshal(rules, l)
+	l.ID, l.Base, l.Name, l.Scope = id, base, name, scope
 	if len(l.SurroundingPairs) == 0 {
 		l.SurroundingPairs = l.AutoClosingPairs
 	}
@@ -171,64 +218,41 @@ func languageFor(path string) *Language {
 	return l
 }
 
+// is reports whether the language is, or extends, one of these.
+func (l *Language) is(ids ...string) bool {
+	return slices.Contains(ids, l.ID) || slices.Contains(ids, l.Base)
+}
+
 // isMarkup reports languages whose tags close automatically.
 func (l *Language) isMarkup() bool {
-	return slices.Contains([]string{"html", "xml", "vue", "svelte", "astro", "handlebars", "javascriptreact", "typescriptreact", "php"}, l.ID)
+	return l.is("html", "xml", "vue", "svelte", "astro", "handlebars", "javascriptreact", "typescriptreact", "php")
 }
 
 // --- Grammars ---------------------------------------------------------------
 
-var userGrammars = sync.OnceValue(func() []*textmate.RawGrammar {
-	var out []*textmate.RawGrammar
-	files, _ := filepath.Glob(configPath("grammars", "*.json"))
-	for _, f := range files {
-		data, err := os.ReadFile(f)
-		if err != nil {
-			continue
-		}
-		if g, err := textmate.ParseRawGrammar(data); err == nil && g.ScopeName != "" {
-			if len(g.FileTypes) == 0 { // foo.tmLanguage.json handles .foo
-				ext, _, _ := strings.Cut(filepath.Base(f), ".")
-				g.FileTypes = []string{ext}
-			}
-			out = append(out, g)
-		}
-	}
-	return out
-})
+var theRegistry *textmate.Registry // nil until needed
 
-func userGrammarFor(path string) *textmate.RawGrammar {
-	base := strings.ToLower(filepath.Base(path))
-	for _, g := range userGrammars() {
-		for _, t := range g.FileTypes {
-			t = strings.ToLower(strings.TrimPrefix(t, "."))
-			if path != "" && (base == t || strings.HasSuffix(base, "."+t)) {
-				return g
-			}
+func registry() *textmate.Registry {
+	if theRegistry != nil {
+		return theRegistry
+	}
+	user := map[string]*textmate.RawGrammar{}
+	for _, d := range userLangs().defs {
+		if d.raw != nil {
+			user[d.raw.ScopeName] = d.raw
 		}
 	}
-	return nil
-}
-
-var registry = sync.OnceValue(func() *textmate.Registry {
-	user := func(scope string) *textmate.RawGrammar {
-		for _, g := range userGrammars() {
-			if g.ScopeName == scope {
-				return g
-			}
-		}
-		return nil
-	}
-	return textmate.NewRegistry(textmate.RegistryOptions{
+	theRegistry = textmate.NewRegistry(textmate.RegistryOptions{
 		LoadGrammar: func(scope string) (*textmate.RawGrammar, error) {
-			if g := user(scope); g != nil {
+			if g := user[scope]; g != nil {
 				return g, nil
 			}
 			return grammars.Load(scope)
 		},
-		HasGrammar: func(scope string) bool { return user(scope) != nil || grammars.Has(scope) },
+		HasGrammar: func(scope string) bool { return user[scope] != nil || grammars.Has(scope) },
 	})
-})
+	return theRegistry
+}
 
 func configPath(parts ...string) string {
 	dir, err := os.UserConfigDir()

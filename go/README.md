@@ -15,10 +15,42 @@ and HTML tags, bracket matching, and highlighting of embedded languages.
 Highlighting uses the 124 grammars in textmate-go. Comments, brackets,
 auto-closing, indentation and fold markers come from VS Code's
 `language-configuration.json` format; 84 are built in
-(`languages/languages.json`). To add or override a language, no code is needed:
+(`languages/languages.json`). Users can add
+to or change all of this without touching code.
 
-    ~/.config/ced/grammars/foo.tmLanguage.json    highlighting, for *.foo or its "fileTypes"
-    ~/.config/ced/languages/foo.json              editing rules, named after the end of the scope (source.foo)
+### Adding or changing a language
+
+Press Alt+L and pick a language to change, or "New language..." to start one from
+working files. Each language is a folder in `~/.config/ced/languages/`:
+
+    ~/.config/ced/languages/odin/
+      language.json                  the main file
+      odin.tmLanguage.json           highlighting: a TextMate grammar
+      language-configuration.json    comments, brackets, indentation, folding
+
+```jsonc
+// language.json: every key is optional
+{
+  "name": "Odin",
+  "extensions": [".odin"],
+  "filenames": [],                       // whole names, like Dockerfile
+  "extends": "go",                       // start from a built-in language
+  "grammar": "odin.tmLanguage.json",     // or a built-in scope like "source.go"
+  "configuration": "language-configuration.json", // or the object itself
+  "formatter": ["odinfmt", "-stdin"],    // stdin to stdout; false for none
+  "lsp": { "command": ["ols"], "root": ["ols.json"] },
+  "tabSize": 4,
+  "useTabs": true
+}
+```
+
+A folder named like a built-in language (`c`, `python`, `typescriptreact`...)
+changes that one, and only in the keys it has. Both other files are in VS Code's
+formats, so they can be copied from a VS Code extension. `lsp` can also be a list,
+and can name built-in servers: `["gopls", "emmet"]`. Commands starting with `./`
+run from the language's folder. Changes apply on save, and mistakes are shown in
+the status bar. To share a language, share its folder; since it can name programs
+to run, look at `language.json` before using someone else's.
 
 ## Language servers and Emmet
 
@@ -94,6 +126,7 @@ running.
     buffer.go      text, edits, undo           pane.go      split tree
     doc.go         open files, saving          tree.go      file sidebar
     view.go        cursor, typing rules        terminal.go  shells (xterm-go)
+    userlang.go    language folders           languages/     built-in rules, schema
     lang.go        rules and grammars          app.go       commands, panes, files
     highlight.go   incremental TextMate        draw.go      everything on screen
     files.go       sidebar menu, trash         paste.go       indentation of pasted code

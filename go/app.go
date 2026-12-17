@@ -29,6 +29,7 @@ const (
 	modeNewFile
 	modeNewFolder
 	modeRenameFile
+	modeNewLanguage
 	// Questions:
 	modeClose
 	modeQuit
@@ -41,7 +42,7 @@ const (
 	modeHelp
 )
 
-func (m Mode) isText() bool { return m >= modeFind && m <= modeRenameFile }
+func (m Mode) isText() bool { return m >= modeFind && m <= modeNewLanguage }
 
 type grabKind int
 
@@ -86,6 +87,7 @@ type App struct {
 	menu       *menu
 	target     string // the file that a sidebar command is about
 	trashErr   error
+	langStamp  string
 	picked     func(int)
 	curX, curY int // where the text cursor is on screen; curY is -1 if it isn't
 
@@ -129,6 +131,7 @@ func newApp(scr tcell.Screen, theme *Theme, root string) *App {
 	a.focus, a.lastEdit = a.panes, a.panes
 	a.relayout()
 	a.tree = newTree(root)
+	a.langStamp = langStamp()
 	return a
 }
 
@@ -591,7 +594,8 @@ func (a *App) save(force bool) bool {
 		a.refreshTree()
 		a.focusPane(a.focus)
 	}
-	a.say("Saved %s", a.rel(d.Path))
+	a.say("Saved %s", tilde(a.rel(d.Path)))
+	a.watchLanguages() // it may have been part of one
 	if a.closeAfterSave {
 		a.closeAfterSave = false
 		a.closeTab(a.focus, a.focus.active)
@@ -649,7 +653,7 @@ func (a *App) saveFormatted(closing bool, after func(bool)) {
 		}
 	}
 	if settings.FormatOnSave && d.Path != "" {
-		if argv, err := formatterFor(d.Lang.ID, d.Path); err == nil {
+		if argv, err := formatterFor(d.Lang, d.Path); err == nil {
 			a.format(d, argv, finish)
 			return
 		}
@@ -691,7 +695,7 @@ func (a *App) formatKey() {
 	if file == "" {
 		file = filepath.Join(a.root, "untitled")
 	}
-	argv, err := formatterFor(d.Lang.ID, file)
+	argv, err := formatterFor(d.Lang, file)
 	if err != nil {
 		if !a.lspFormat(v, func(name string, err error) {
 			if err != nil {
@@ -810,6 +814,7 @@ func (a *App) checkDisk() {
 			a.say("Reloaded %s from disk", v.Doc.Name())
 		}
 	}
+	a.watchLanguages()
 	if a.tree.Changed() {
 		a.refreshTree()
 	}

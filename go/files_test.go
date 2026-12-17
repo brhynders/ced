@@ -79,7 +79,7 @@ func TestFormatOnSave(t *testing.T) {
 			return strings.HasPrefix(string(b), s)
 		}
 	}
-	if clang, _ := formatterFor("c", v.Doc.Path); clang != nil {
+	if clang, _ := formatterFor(v.Doc.Lang, v.Doc.Path); clang != nil {
 		t.Skip("clang-format would be used instead")
 	}
 	typeText(a, "a;;")

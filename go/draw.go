@@ -393,6 +393,7 @@ var help = []string{
 	"Ctrl+Space  suggestions: Tab or Enter accepts  Ctrl+K  describe",
 	"F12     definition     S-F12   references     Alt+,   jump back",
 	"F8      next problem   Alt+A   quick fixes    Alt+R   rename",
+	"Alt+L   languages: change one or add your own",
 	"Ctrl+E  focus files    Ctrl+PgUp/PgDn  switch tab",
 	"Shift+arrows  select   Ctrl+arrows  by word   F1  this help",
 	"",
@@ -448,6 +449,8 @@ func (a *App) drawStatus() {
 		label = "Rename to:"
 	case modePick:
 		label = "Choose:"
+	case modeNewLanguage:
+		label = "Name of the new language:"
 	case modeNewFile:
 		label = fmt.Sprintf("New file in %s:", filepath.Base(a.targetDir()))
 	case modeNewFolder:
@@ -511,7 +514,7 @@ func (a *App) drawStatus() {
 			c.text(right, y, a.w()-right, s, dim)
 		}
 		if d.Path != "" {
-			left = a.rel(d.Path)
+			left = tilde(a.rel(d.Path))
 		}
 	} else if a.curTerm() != nil {
 		left = "Ctrl+T hide   Alt+arrows move"

@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 )
@@ -26,7 +25,7 @@ func (a *App) pasteText(v *View, text string) {
 	d.hl.prepare(from.Line+1, 5*time.Millisecond)
 	inText := d.hl.category(from, v.line(from.Line)) == categoryString && (blank || after != "")
 	adjust := (settings.ReindentOnPaste == nil || *settings.ReindentOnPaste) && !inText &&
-		!slices.Contains(rawPaste, d.Lang.ID) && (strings.Contains(text, "\n") || before == "")
+		!d.Lang.is(rawPaste...) && (strings.Contains(text, "\n") || before == "")
 
 	// Whole lines pasted inside a line's indentation go above that line.
 	lines := from == to && blank && strings.TrimSpace(after) != "" && strings.HasSuffix(text, "\n") && adjust

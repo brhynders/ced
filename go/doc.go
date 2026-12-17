@@ -140,9 +140,15 @@ func (d *Doc) onEdit(e Edit) {
 
 func (d *Doc) detectIndent() {
 	d.TabSize = settings.TabSize
-	d.Tabs = d.Lang.ID == "go" || d.Lang.ID == "makefile"
-	if d.Lang.ID == "yaml" {
+	d.Tabs = d.Lang.is("go", "makefile")
+	if d.Lang.is("yaml") {
 		d.TabSize = 2
+	}
+	if d.Lang.TabSize > 0 {
+		d.TabSize = d.Lang.TabSize
+	}
+	if d.Lang.UseTabs != nil {
+		d.Tabs = *d.Lang.UseTabs
 	}
 	tabs, spaces, two := 0, 0, 0
 	for _, l := range d.Buf.Lines[:min(len(d.Buf.Lines), 2000)] {

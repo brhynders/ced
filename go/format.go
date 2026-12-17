@@ -30,12 +30,26 @@ var builtinFormatters = map[string][][]string{
 	"terraform":   {{"terraform", "fmt", "-"}},
 }
 
-// formatterFor returns the command line for a file, or an explanation.
-func formatterFor(lang, file string) ([]string, error) {
-	candidates := builtinFormatters[lang]
-	if c := settings.Formatters[lang]; len(c) > 0 {
-		candidates = [][]string{c}
+// formattersOf lists the commands to consider for a language. Its own folder
+// decides first, then settings.json, then the built-in table.
+func formattersOf(l *Language) [][]string {
+	if l.Formatter != nil {
+		return l.Formatter
 	}
+	for _, id := range []string{l.ID, l.Base} {
+		if c := settings.Formatters[id]; len(c) > 0 {
+			return [][]string{c}
+		}
+		if c := builtinFormatters[id]; c != nil {
+			return c
+		}
+	}
+	return nil
+}
+
+// formatterFor returns the command line for a file, or an explanation.
+func formatterFor(l *Language, file string) ([]string, error) {
+	candidates := formattersOf(l)
 	var names []string
 	for _, c := range candidates {
 		bin := findTool(c[0], filepath.Dir(file))
@@ -50,7 +64,7 @@ func formatterFor(lang, file string) ([]string, error) {
 		return args, nil
 	}
 	if names == nil {
-		return nil, fmt.Errorf("no formatter for %s files", lang)
+		return nil, fmt.Errorf("no formatter for %s files", l.Name)
 	}
 	return nil, fmt.Errorf("%s is not installed", strings.Join(names, " or "))
 }

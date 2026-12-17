@@ -99,6 +99,8 @@ func testApp(t testing.TB, w, h int) (*App, *fakeScreen, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	loadedLangs, theRegistry = nil, nil
+	clear(languages)
 	a := newApp(scr, theme, dir)
 	t.Cleanup(a.closeTerminals)
 	a.draw()

@@ -1,0 +1,47 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ced language",
+  "description": "Adds a language to ced, or changes a built-in one when the folder has its ID. Every key is optional.",
+  "type": "object",
+  "allowComments": true,
+  "allowTrailingCommas": true,
+  "additionalProperties": false,
+  "definitions": {
+    "command": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "description": "Shown in the status bar. The name of a built-in server changes that one; without a command it keeps its own." },
+        "command": { "$ref": "#/definitions/command", "description": "Program and arguments. It has to speak LSP on stdin and stdout. ./ means this folder." },
+        "languageId": { "type": "string", "description": "What to call the language when talking to the server, if it isn't the folder name." },
+        "root": { "type": "array", "items": { "type": "string" }, "description": "Files that mark the project folder, such as go.mod." },
+        "settings": { "description": "Configuration the server asks for." },
+        "initOptions": { "description": "Sent as initializationOptions." }
+      }
+    },
+    "serverOrName": { "anyOf": [{ "type": "string" }, { "$ref": "#/definitions/server" }] }
+  },
+  "properties": {
+    "$schema": { "type": "string" },
+    "name": { "type": "string", "description": "Name shown in the status bar." },
+    "extensions": { "type": "array", "items": { "type": "string" }, "description": "File extensions, such as .odin. They win over built-in languages." },
+    "filenames": { "type": "array", "items": { "type": "string" }, "description": "Whole file names, such as Dockerfile." },
+    "extends": { "type": "string", "description": "ID of a built-in language to start from: its highlighting, editing rules, formatter and servers." },
+    "grammar": { "type": "string", "description": "A TextMate grammar (.tmLanguage.json) in this folder, or the scope of a built-in one such as source.c. Default: the only *.tmLanguage.json here." },
+    "configuration": {
+      "description": "Comments, brackets, indentation and folding in VS Code's format: a file in this folder, or the object itself. Its keys replace the inherited ones. Default: language-configuration.json here.",
+      "anyOf": [{ "type": "string" }, { "type": "object" }]
+    },
+    "formatter": {
+      "description": "Command that reads the file on stdin and writes it formatted to stdout. {file} becomes its path. A list of commands means the first one installed. false leaves formatting to the language server.",
+      "anyOf": [{ "$ref": "#/definitions/command" }, { "type": "array", "items": { "$ref": "#/definitions/command" } }, { "const": false }]
+    },
+    "lsp": {
+      "description": "Language server, or a list of them. A string names a built-in one such as \"emmet\". false means none.",
+      "anyOf": [{ "$ref": "#/definitions/serverOrName" }, { "type": "array", "items": { "$ref": "#/definitions/serverOrName" } }, { "const": false }]
+    },
+    "tabSize": { "type": "integer", "minimum": 1, "maximum": 16, "description": "For files that don't show their own style." },
+    "useTabs": { "type": "boolean", "description": "For files that don't show their own style." }
+  }
+}

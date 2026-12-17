@@ -26,6 +26,7 @@ type Server struct {
 	Name        string
 	Command     []string
 	Languages   []string // VS Code language IDs
+	LanguageID  string   // what it calls the language, when that differs
 	Root        []string // files that mark a project folder
 	InitOptions any      // sent with initialize
 	Settings    any      // answers the server's configuration requests
@@ -34,6 +35,14 @@ type Server struct {
 }
 
 var webLanguages = []string{"javascript", "javascriptreact", "typescript", "typescriptreact"}
+
+// jsonSettings turns on checking, and completion for ced's language files.
+var jsonSettings = map[string]any{"json": map[string]any{
+	"validate": map[string]any{"enable": true},
+	"schemas": []any{map[string]any{
+		"fileMatch": []string{"**/ced/languages/*/language.json"}, "url": "ced://language.schema.json", "schema": json.RawMessage(languageSchema),
+	}},
+}}
 
 var builtinServers = []Server{
 	{Name: "gopls", Command: []string{"gopls"}, Languages: []string{"go"}, Root: []string{"go.work", "go.mod"}},
@@ -46,7 +55,7 @@ var builtinServers = []Server{
 	{Name: "ruff", Command: []string{"ruff", "server"}, Languages: []string{"python"}},
 	{Name: "html", Command: []string{"vscode-html-language-server", "--stdio"}, Languages: []string{"html"}, InitOptions: map[string]any{"provideFormatter": true}},
 	{Name: "css", Command: []string{"vscode-css-language-server", "--stdio"}, Languages: []string{"css", "scss", "less"}, InitOptions: map[string]any{"provideFormatter": true}},
-	{Name: "json", Command: []string{"vscode-json-language-server", "--stdio"}, Languages: []string{"json", "jsonc"}, InitOptions: map[string]any{"provideFormatter": true}},
+	{Name: "json", Command: []string{"vscode-json-language-server", "--stdio"}, Languages: []string{"json", "jsonc"}, InitOptions: map[string]any{"provideFormatter": true}, Settings: jsonSettings},
 	{Name: "emmet", Command: []string{"emmet-language-server", "--stdio"}, Languages: []string{"html", "css", "scss", "sass", "less", "javascriptreact", "typescriptreact", "vue", "svelte", "astro", "handlebars"}},
 	{Name: "bash", Command: []string{"bash-language-server", "start"}, Languages: []string{"shellscript"}},
 	{Name: "yaml", Command: []string{"yaml-language-server", "--stdio"}, Languages: []string{"yaml"}},
@@ -58,10 +67,31 @@ var builtinServers = []Server{
 	{Name: "ruby", Command: []string{"ruby-lsp"}, Languages: []string{"ruby"}},
 }
 
-func serversFor(lang string) (out []Server) {
-	if settings.LSP != nil && !*settings.LSP {
-		return nil
+// override replaces what u sets.
+func (s *Server) override(u Server) {
+	s.Disabled = u.Disabled
+	if u.Command != nil {
+		s.Command, s.group = u.Command, ""
 	}
+	if u.Languages != nil {
+		s.Languages = u.Languages
+	}
+	if u.LanguageID != "" {
+		s.LanguageID = u.LanguageID
+	}
+	if u.Root != nil {
+		s.Root = u.Root
+	}
+	if u.InitOptions != nil {
+		s.InitOptions = u.InitOptions
+	}
+	if u.Settings != nil {
+		s.Settings = u.Settings
+	}
+}
+
+// allServers is the built-in list with the changes from settings.json.
+func allServers() []Server {
 	all := slices.Clone(builtinServers)
 	names := make([]string, 0, len(settings.Servers))
 	for name := range settings.Servers {
@@ -70,33 +100,59 @@ func serversFor(lang string) (out []Server) {
 	slices.Sort(names)
 	for _, name := range names {
 		u := settings.Servers[name]
-		i := slices.IndexFunc(all, func(s Server) bool { return s.Name == name })
-		if i < 0 {
+		if i := slices.IndexFunc(all, func(s Server) bool { return s.Name == name }); i >= 0 {
+			all[i].override(u)
+		} else {
 			u.Name = name
 			all = append(all, u)
-			continue
 		}
-		s := &all[i]
-		s.Disabled = u.Disabled
-		if u.Command != nil {
-			s.Command = u.Command
+	}
+	return all
+}
+
+func (s *Server) handles(l *Language) bool {
+	return slices.Contains(s.Languages, l.ID) || slices.Contains(s.Languages, l.Base)
+}
+
+// languageID is what the server calls a language.
+func (s *Server) languageID(l *Language) string {
+	if s.LanguageID != "" {
+		return s.LanguageID
+	}
+	if !slices.Contains(s.Languages, l.ID) && slices.Contains(s.Languages, l.Base) {
+		return l.Base
+	}
+	return l.ID
+}
+
+// serversFor lists the installed servers to run for a language.
+func serversFor(l *Language) (out []Server) {
+	if settings.LSP != nil && !*settings.LSP {
+		return nil
+	}
+	all := allServers()
+	var want []Server
+	if l.Servers == nil {
+		for _, s := range all {
+			if s.handles(l) {
+				want = append(want, s)
+			}
 		}
-		if u.Languages != nil {
-			s.Languages = u.Languages
-		}
-		if u.Root != nil {
-			s.Root = u.Root
-		}
-		if u.InitOptions != nil {
-			s.InitOptions = u.InitOptions
-		}
-		if u.Settings != nil {
-			s.Settings = u.Settings
+	} else {
+		for _, u := range *l.Servers { // the user's choice: a known server, changed perhaps, or a new one
+			if i := slices.IndexFunc(all, func(s Server) bool { return s.Name == u.Name }); i >= 0 {
+				s := all[i]
+				s.override(u)
+				s.group = ""
+				want = append(want, s)
+			} else {
+				want = append(want, u)
+			}
 		}
 	}
 	groups := map[string]bool{}
-	for _, s := range all {
-		if s.Disabled || len(s.Command) == 0 || !slices.Contains(s.Languages, lang) || groups[s.group] {
+	for _, s := range want {
+		if s.Disabled || len(s.Command) == 0 || groups[s.group] {
 			continue
 		}
 		// PATH only: opening a file must not run programs from its project.
@@ -493,7 +549,7 @@ func (a *App) clientsFor(d *Doc) (out []*Client) {
 		return nil
 	}
 	outside := a.rel(d.Path) == d.Path
-	for _, s := range serversFor(d.Lang.ID) {
+	for _, s := range serversFor(d.Lang) {
 		root := a.root
 		if outside {
 			root = filepath.Dir(d.Path)
@@ -501,9 +557,9 @@ func (a *App) clientsFor(d *Doc) (out []*Client) {
 		if r := findUp(filepath.Dir(d.Path), s.Root); r != "" {
 			root = r
 		}
-		i := slices.IndexFunc(a.clients, func(c *Client) bool { return c.server.Name == s.Name && c.root == root })
+		i := slices.IndexFunc(a.clients, func(c *Client) bool { return sameServer(c.server, s) && c.root == root })
 		if i < 0 && outside { // a library opened by "go to definition" belongs to the server that led there
-			i = slices.IndexFunc(a.clients, func(c *Client) bool { return c.server.Name == s.Name })
+			i = slices.IndexFunc(a.clients, func(c *Client) bool { return sameServer(c.server, s) })
 		}
 		if i >= 0 {
 			out = append(out, a.clients[i])
@@ -600,7 +656,7 @@ func (a *App) syncDocs(now bool) (wait time.Duration) {
 				s = &syncedDoc{uri: fileURI(d.Path), version: 1, buf: d.Buf.Version, lines: slices.Clone(d.Buf.Lines)}
 				c.docs[d] = s
 				c.notify("textDocument/didOpen", map[string]any{"textDocument": map[string]any{
-					"uri": s.uri, "languageId": d.Lang.ID, "version": 1, "text": d.Buf.String(),
+					"uri": s.uri, "languageId": c.server.languageID(d.Lang), "version": 1, "text": d.Buf.String(),
 				}})
 			} else if s.buf != d.Buf.Version {
 				if left := syncDelay - time.Since(d.editedAt); !now && left > 0 {

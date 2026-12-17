@@ -102,6 +102,7 @@ var globalKeys = map[string]func(*App){
 	"shift+f8":    func(a *App) { a.nextProblem(-1) },
 	"alt+a":       (*App).codeActions,
 	"alt+r":       (*App).startRename,
+	"alt+l":       (*App).pickLanguage,
 }
 
 var editorKeys = map[string]func(*App, *View){
@@ -454,6 +455,9 @@ func (a *App) textKey(name, text string) {
 		case modeRename:
 			a.setMode(modeNone)
 			a.rename(s)
+		case modeNewLanguage:
+			a.setMode(modeNone)
+			a.newLanguage(s)
 		case modeNewFile, modeNewFolder:
 			folder := a.mode == modeNewFolder
 			a.setMode(modeNone)
