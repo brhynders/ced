@@ -531,7 +531,7 @@ func (a *App) treeKey(name, text string) {
 		}
 	case "esc":
 		a.treeFocus = false
-	case "delete":
+	case "delete", "backspace":
 		a.target = n.Path
 		a.askDelete()
 	}
@@ -656,7 +656,7 @@ func (p *Pane) cell(v *View, x, y int) Pos {
 func (a *App) mousePress(btn tcell.ButtonMask, mod tcell.ModMask, x, y int) {
 	e, left := a.edge(), btn&tcell.ButtonPrimary != 0
 	double := left && time.Since(a.lastClick) < 400*time.Millisecond && x == a.pressX && y == a.pressY
-	a.lastClick = time.Now()
+	a.lastClick, a.double = time.Now(), double
 	if double {
 		a.lastClick = time.Time{}
 	}
@@ -794,6 +794,9 @@ func (a *App) mouseMove(kind mouseKind, btn tcell.ButtonMask, mod tcell.ModMask,
 			a.finishDrop()
 		} else if a.grab == grabFile && x == a.pressX && y == a.pressY && a.tree.Nodes[a.treeSel].Path == a.grabPath {
 			a.treeActivate()
+			// One click shows the file but stays here, so that Delete and the
+			// other keys act on it. Two clicks or Enter go to the text.
+			a.treeFocus = !a.double && a.edge() > 0
 		}
 	}
 	if release {

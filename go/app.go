@@ -115,6 +115,7 @@ type App struct {
 	pressX     int
 	pressY     int
 	lastClick  time.Time
+	double     bool // the last press was a double click
 	button     tcell.ButtonMask
 	pasting    bool
 	pasteAt    time.Time

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gdamore/tcell/v3"
 )
@@ -269,5 +270,43 @@ func TestFileMenu(t *testing.T) {
 	press(a, tcell.KeyDown, "", 0)
 	if a.mode != modeMenu || a.menu.sel != 1 {
 		t.Fatal("arrow keys")
+	}
+}
+
+func TestClickThenDelete(t *testing.T) {
+	a, _, dir := testApp(t, 110, 34)
+	a.openPath(filepath.Join(dir, "crlf.txt"))
+	click := func(name string) {
+		y := 3 + a.tree.Index(filepath.Join(dir, name)) - a.treeTop
+		a.handle(tcell.NewEventMouse(5, y, tcell.ButtonPrimary, 0))
+		a.handle(tcell.NewEventMouse(5, y, tcell.ButtonNone, 0))
+		a.draw()
+	}
+	click("a.c")
+	text := a.cur().Doc.Buf.String()
+	if a.cur().Name() != "a.c" || !a.treeFocus {
+		t.Fatal("a click should open the file and stay in the sidebar")
+	}
+	sel := a.treeSel
+	press(a, tcell.KeyDelete, "", 0)
+	if a.mode != modeDelete || a.target != filepath.Join(dir, "a.c") || a.cur().Doc.Buf.String() != text {
+		t.Fatal(a.mode, a.target)
+	}
+	typeText(a, "y")
+	if _, err := os.Stat(filepath.Join(dir, "a.c")); err == nil || a.cur().Name() != "crlf.txt" || a.treeSel != sel || !a.treeFocus {
+		t.Fatal(a.msg, a.cur().Name(), a.treeSel, sel)
+	}
+	a.lastClick = time.Time{} // b.py took the row of a.c
+	click("b.py")
+	if !a.treeFocus {
+		t.Fatal("not a double click yet")
+	}
+	click("b.py") // twice: on to the text
+	if a.treeFocus {
+		t.Fatal("a double click should go to the editor")
+	}
+	typeText(a, "e")
+	if a.mode != modeNone || !a.cur().Doc.Buf.Dirty() {
+		t.Fatal("typing should edit")
 	}
 }

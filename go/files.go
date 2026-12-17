@@ -250,7 +250,7 @@ func (a *App) deleteFile(forever bool) {
 	} else {
 		a.say("Moved %s to the trash", a.rel(p))
 	}
-	focus := a.treeFocus
+	focus, sel := a.treeFocus, a.treeSel
 	if _, e := os.Lstat(p); e != nil {
 		for _, d := range a.docsAt(p) {
 			if d.Buf.Dirty() {
@@ -265,6 +265,8 @@ func (a *App) deleteFile(forever bool) {
 	}
 	a.refreshTree()
 	a.treeFocus = focus && a.edge() > 0
+	a.treeSel = max(0, min(sel, len(a.tree.Nodes)-1)) // closing tabs may have moved it
+	a.treeShowSel()
 }
 
 func (a *App) closeView(v *View) {
