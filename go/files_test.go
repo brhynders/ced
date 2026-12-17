@@ -423,6 +423,12 @@ func TestSelectAndMove(t *testing.T) {
 	if names() != "into" {
 		t.Fatal(names())
 	}
+	click("into", 0)
+	click("into", 0)
+	click("into/two.txt", tcell.ModShift) // the same, where the terminal sends it
+	if names() != "into" {
+		t.Fatal(names())
+	}
 	click("three.txt", tcell.ModCtrl)
 	press(a, tcell.KeyDelete, "", 0)
 	a.draw()

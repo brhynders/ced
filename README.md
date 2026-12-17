@@ -120,8 +120,9 @@ by line instead of jumping three lines at a time.
 
 ## Files and terminals
 
-Ctrl+click selects several items, Alt+click or Shift+click a range, and so does
-Shift+Up/Down. Delete, dragging and the menu then act on all of them. Drag files
+Ctrl+click selects several items, Alt+click a range, and so does Shift+Up/Down.
+Shift+click works too, but only in terminals that pass it on; Windows Terminal
+keeps it for selecting text. Delete, dragging and the menu then act on all of them. Drag files
 or folders onto a folder to move them (below the files means the project folder),
 or onto a pane to open them. Esc drops the selection.
 
