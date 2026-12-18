@@ -181,6 +181,10 @@ a fake screen.
 The folder above it holds the first version, written in C with tree-sitter. It
 is no longer developed; see [C-VERSION.md](C-VERSION.md).
 
+`bare/` is a separate, much smaller editor without colors, language servers,
+file tree or mouse, built around running shell commands; see
+[bare/README.md](bare/README.md).
+
 ## License
 
 [MIT](LICENSE). Code and data from other projects are listed in
